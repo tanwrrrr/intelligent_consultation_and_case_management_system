@@ -1,0 +1,122 @@
+import logging
+from app.database import get_db_cursor
+from app.services.firebase_service import send_push_notification
+
+logger = logging.getLogger(__name__)
+
+def create_notification(user_id, title, body, notif_type='SYSTEM', reference_id=None, reference_type=None):
+    """
+    Creates an in-app notification record in MySQL and sends an FCM push notification if available.
+    """
+    try:
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute(
+                """
+                INSERT INTO notifications (user_id, title, body, type, reference_id, reference_type, is_read)
+                VALUES (%s, %s, %s, %s, %s, %s, FALSE)
+                """,
+                (user_id, title, body, notif_type, reference_id, reference_type)
+            )
+            notif_id = cursor.lastrowid
+
+            # Check if recipient has an active FCM token
+            cursor.execute("SELECT fcm_token, full_name, email FROM users WHERE id = %s", (user_id,))
+            user_row = cursor.fetchone()
+
+        if user_row and user_row.get('fcm_token'):
+            fcm_token = user_row['fcm_token']
+            push_data = {
+                'notification_id': str(notif_id),
+                'type': notif_type,
+                'reference_id': str(reference_id) if reference_id is not None else '',
+                'reference_type': str(reference_type) if reference_type else '',
+            }
+            send_push_notification(fcm_token, title, body, data=push_data)
+
+        return notif_id
+    except Exception as e:
+        logger.error(f"Error creating notification for user {user_id}: {str(e)}")
+        return None
+
+def get_user_notifications(user_id, is_read=None, limit=50, offset=0):
+    """
+    Retrieves notification logs for a specific user.
+    """
+    with get_db_cursor() as cursor:
+        query = "SELECT * FROM notifications WHERE user_id = %s"
+        params = [user_id]
+
+        if is_read is not None:
+            query += " AND is_read = %s"
+            params.append(bool(is_read))
+
+        query += " ORDER BY created_at DESC LIMIT %s OFFSET %s"
+        params.extend([limit, offset])
+
+        cursor.execute(query, tuple(params))
+        notifications = cursor.fetchall()
+
+    # Format datetime
+    for n in notifications:
+        if n.get('created_at'):
+            n['created_at'] = str(n['created_at'])
+
+    return notifications
+
+def get_unread_count(user_id):
+    """
+    Returns the count of unread notifications for a user.
+    """
+    with get_db_cursor() as cursor:
+        cursor.execute(
+            "SELECT COUNT(*) as count FROM notifications WHERE user_id = %s AND is_read = FALSE",
+            (user_id,)
+        )
+        row = cursor.fetchone()
+        return row['count'] if row else 0
+
+def mark_notification_as_read(notification_id, user_id):
+    """
+    Marks a single notification as read for the authorized user.
+    """
+    with get_db_cursor(commit=True) as cursor:
+        cursor.execute(
+            "SELECT id, user_id FROM notifications WHERE id = %s",
+            (notification_id,)
+        )
+        notif = cursor.fetchone()
+
+        if not notif:
+            return None, "Notification not found"
+
+        if notif['user_id'] != user_id:
+            return None, "Unauthorized access to notification"
+
+        cursor.execute(
+            "UPDATE notifications SET is_read = TRUE WHERE id = %s",
+            (notification_id,)
+        )
+        return True, None
+
+def mark_all_notifications_as_read(user_id):
+    """
+    Marks all unread notifications for a user as read.
+    """
+    with get_db_cursor(commit=True) as cursor:
+        cursor.execute(
+            "UPDATE notifications SET is_read = TRUE WHERE user_id = %s AND is_read = FALSE",
+            (user_id,)
+        )
+        updated_rows = cursor.rowcount
+        return updated_rows
+
+def save_fcm_token(user_id, fcm_token):
+    """
+    Updates the FCM token for a user.
+    """
+    with get_db_cursor(commit=True) as cursor:
+        cursor.execute(
+            "UPDATE users SET fcm_token = %s WHERE id = %s",
+            (fcm_token, user_id)
+        )
+        return True

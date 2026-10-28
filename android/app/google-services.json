@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "827102783147",
+    "project_id": "fypproject-82e3f",
+    "storage_bucket": "fypproject-82e3f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:827102783147:android:ba0dd44bade95d161739ee",
+        "android_client_info": {
+          "package_name": "com.example.intelligent_consultation_and_case_management_system"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB7rT0RPNVayu0PZAN_rWBiKKn5DuhwUUI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
