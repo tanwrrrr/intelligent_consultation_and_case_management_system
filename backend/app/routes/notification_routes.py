@@ -146,7 +146,12 @@ def update_fcm_token():
 def create_test_notification():
     """
     Helper endpoint to create a test notification for the authenticated user.
+    Only accessible in TESTING environment or by ADMIN role.
     """
+    from flask import current_app
+    if not (current_app.config.get('TESTING') or g.current_user.get('role') == 'ADMIN'):
+        return jsonify({'success': False, 'message': 'Test notification endpoint disabled in production'}), 403
+
     user_id = g.current_user['id']
     data = request.get_json(silent=True) or {}
     title = data.get('title', 'Test Notification')

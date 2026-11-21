@@ -3,21 +3,25 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/consultation_models.dart';
 import '../../providers/consultation_provider.dart';
+import '../common/chat_screen.dart';
 import 'record_attendance_dialog.dart';
 
 class LecturerConsultationsScreen extends StatefulWidget {
-  const LecturerConsultationsScreen({super.key});
+  final int? initialConsultationId;
+  const LecturerConsultationsScreen({super.key, this.initialConsultationId});
 
   @override
   State<LecturerConsultationsScreen> createState() => _LecturerConsultationsScreenState();
 }
 
 class _LecturerConsultationsScreenState extends State<LecturerConsultationsScreen> {
-  String _selectedFilter = 'PENDING';
+  String _selectedFilter = 'ALL';
+  int? _highlightedConsultationId;
 
   @override
   void initState() {
     super.initState();
+    _highlightedConsultationId = widget.initialConsultationId;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadConsultations());
   }
 
@@ -39,58 +43,122 @@ class _LecturerConsultationsScreenState extends State<LecturerConsultationsScree
   }
 
   void _showApproveDialog(ConsultationModel c) {
+    if (c.isPastSession) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cannot approve a consultation whose scheduled date has already passed.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
     final venueController = TextEditingController(text: c.meetingLinkOrVenue ?? '');
+    bool isApproving = false;
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Approve Consultation'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Approve "${c.title}" with ${c.studentName}?',
-                style: const TextStyle(fontSize: 14)),
-            const SizedBox(height: 8),
-            Text('Date: ${c.consultationDate}  •  ${c.formattedTimeRange}',
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-            const SizedBox(height: 16),
-            TextField(
-              controller: venueController,
-              decoration: InputDecoration(
-                labelText: c.mode == 'ONLINE' ? 'Meeting Link' : 'Venue / Room',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Approve Consultation'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Approve consultation with ${c.studentName ?? "Student"}?',
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
               ),
+              const SizedBox(height: 6),
+              Text(
+                '"${c.title}"',
+                style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      c.mode == 'ONLINE' ? Icons.videocam : Icons.location_on,
+                      size: 16,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${c.mode}  •  ${c.consultationDate}  •  ${c.formattedTimeRange}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primaryDark),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: venueController,
+                decoration: InputDecoration(
+                  labelText: c.mode == 'ONLINE' ? 'Meeting Link (Google Meet / Zoom)' : 'Venue / Office Location',
+                  hintText: c.mode == 'ONLINE' ? 'https://meet.google.com/...' : 'e.g. Block B, Room 302',
+                  helperText: c.mode == 'ONLINE'
+                      ? 'Provide link for online consultation'
+                      : 'Physical meeting room (optional)',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: isApproving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              onPressed: isApproving
+                  ? null
+                  : () async {
+                      setDialogState(() => isApproving = true);
+                      final provider = Provider.of<ConsultationProvider>(context, listen: false);
+                      final messenger = ScaffoldMessenger.of(context);
+                      final ok = await provider.updateConsultationStatus(
+                        c.id,
+                        status: 'APPROVED',
+                        meetingLinkOrVenue: venueController.text.trim().isNotEmpty
+                            ? venueController.text.trim()
+                            : null,
+                      );
+                      if (!mounted || !ctx.mounted) return;
+                      Navigator.pop(ctx);
+                      messenger.showSnackBar(SnackBar(
+                        content: Text(ok ? 'Consultation approved!' : (provider.errorMessage ?? 'Failed to approve')),
+                        backgroundColor: ok ? AppColors.success : AppColors.error,
+                      ));
+                    },
+              icon: isApproving
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.check, size: 18),
+              label: Text(isApproving ? 'Approving...' : 'Approve'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton.icon(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final provider = Provider.of<ConsultationProvider>(context, listen: false);
-              final ok = await provider.updateConsultationStatus(
-                c.id,
-                status: 'APPROVED',
-                meetingLinkOrVenue: venueController.text.trim().isNotEmpty
-                    ? venueController.text.trim()
-                    : null,
-              );
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(ok ? 'Consultation approved!' : provider.errorMessage ?? 'Failed'),
-                  backgroundColor: ok ? AppColors.success : AppColors.error,
-                ));
-              }
-            },
-            icon: const Icon(Icons.check),
-            label: const Text('Approve'),
-          ),
-        ],
       ),
     );
   }
 
   void _showRejectDialog(ConsultationModel c) {
+    if (c.isPastSession) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cannot reject a consultation whose scheduled date has already passed.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
     final reasonController = TextEditingController();
     showDialog(
       context: context,
@@ -170,12 +238,12 @@ class _LecturerConsultationsScreenState extends State<LecturerConsultationsScree
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
-                children: ['PENDING', 'APPROVED', 'COMPLETED', 'REJECTED', 'CANCELLED', 'NO_SHOW', 'ALL'].map((status) {
+                children: ['ALL', 'PENDING', 'APPROVED', 'COMPLETED', 'REJECTED', 'CANCELLED'].map((status) {
                   final isSelected = _selectedFilter == status;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(status == 'ALL' ? 'All' : status),
+                      label: Text(status == 'ALL' ? 'All' : status[0] + status.substring(1).toLowerCase()),
                       selected: isSelected,
                       onSelected: (selected) {
                         if (selected) {
@@ -213,9 +281,17 @@ class _LecturerConsultationsScreenState extends State<LecturerConsultationsScree
                         itemBuilder: (ctx, idx) {
                           final c = list[idx];
                           final statusColor = _getStatusColor(c.status);
+                          final isHighlighted = _highlightedConsultationId != null && c.id == _highlightedConsultationId;
 
                           return Card(
                             margin: const EdgeInsets.only(bottom: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: isHighlighted
+                                  ? const BorderSide(color: Color(0xFF2563EB), width: 2.0)
+                                  : BorderSide.none,
+                            ),
+                            color: isHighlighted ? const Color(0xFFEFF6FF) : null,
                             child: Padding(
                               padding: const EdgeInsets.all(16),
                               child: Column(
@@ -303,54 +379,143 @@ class _LecturerConsultationsScreenState extends State<LecturerConsultationsScree
                                     ],
                                   ),
 
+                                  // Meeting Link / Venue row if set
+                                  if (c.meetingLinkOrVenue != null && c.meetingLinkOrVenue!.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.background,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: AppColors.cardBorder),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            c.mode == 'ONLINE' ? Icons.videocam_outlined : Icons.room_outlined,
+                                            size: 15,
+                                            color: AppColors.primary,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              c.meetingLinkOrVenue!,
+                                              style: const TextStyle(fontSize: 12, color: AppColors.textPrimary, fontWeight: FontWeight.w500),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+
                                   // Actions row for PENDING
                                   if (c.status == 'PENDING') ...[
-                                    const SizedBox(height: 14),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: OutlinedButton.icon(
-                                            style: OutlinedButton.styleFrom(
-                                              foregroundColor: AppColors.error,
-                                              side: const BorderSide(color: AppColors.error),
+                                    if (c.isPastSession) ...[
+                                      const SizedBox(height: 12),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: Colors.grey.shade100,
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: Colors.grey.shade300),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.history_toggle_off, size: 16, color: Colors.grey.shade600),
+                                            const SizedBox(width: 8),
+                                            const Expanded(
+                                              child: Text(
+                                                'Scheduled date has passed — Request expired',
+                                                style: TextStyle(fontSize: 12, color: Colors.black54, fontStyle: FontStyle.italic, fontWeight: FontWeight.w500),
+                                              ),
                                             ),
-                                            onPressed: () => _showRejectDialog(c),
-                                            icon: const Icon(Icons.close, size: 16),
-                                            label: const Text('Reject'),
-                                          ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: ElevatedButton.icon(
-                                            style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
-                                            onPressed: () => _showApproveDialog(c),
-                                            icon: const Icon(Icons.check, size: 16),
-                                            label: const Text('Approve'),
+                                      ),
+                                    ] else ...[
+                                      const SizedBox(height: 14),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: OutlinedButton.icon(
+                                              style: OutlinedButton.styleFrom(
+                                                foregroundColor: AppColors.error,
+                                                side: const BorderSide(color: AppColors.error),
+                                              ),
+                                              onPressed: () => _showRejectDialog(c),
+                                              icon: const Icon(Icons.close, size: 16),
+                                              label: const Text('Reject'),
+                                            ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: ElevatedButton.icon(
+                                              style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
+                                              onPressed: () => _showApproveDialog(c),
+                                              icon: const Icon(Icons.check, size: 16),
+                                              label: const Text('Approve'),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
                                   ],
 
                                   // Action row for APPROVED
                                   if (c.status == 'APPROVED') ...[
                                     const SizedBox(height: 12),
-                                    SizedBox(
-                                      width: double.infinity,
-                                      child: ElevatedButton.icon(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppColors.primary,
-                                          foregroundColor: Colors.white,
+                                    Row(
+                                      children: [
+                                        if (c.studentUserId != null && c.studentUserId! > 0) ...[
+                                          OutlinedButton.icon(
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: AppColors.primary,
+                                              side: const BorderSide(color: AppColors.primary),
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                            ),
+                                            onPressed: () {
+                                              Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => ChatScreen(
+                                                    otherUserId: c.studentUserId!,
+                                                    otherUserName: c.studentName ?? 'Student',
+                                                    otherUserRole: 'STUDENT',
+                                                    consultationId: c.id,
+                                                    contextTitle: c.title,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                            icon: const Icon(Icons.chat_bubble_outline, size: 15),
+                                            label: const Text('Chat', style: TextStyle(fontSize: 12)),
+                                          ),
+                                          const SizedBox(width: 8),
+                                        ],
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppColors.primary,
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(vertical: 10),
+                                            ),
+                                            onPressed: () {
+                                              showDialog<bool>(
+                                                context: context,
+                                                builder: (_) => RecordAttendanceDialog(consultation: c),
+                                              ).then((updated) {
+                                                if (updated == true && mounted) {
+                                                  Provider.of<ConsultationProvider>(context, listen: false)
+                                                      .fetchLecturerConsultations(status: _selectedFilter, silent: true);
+                                                }
+                                              });
+                                            },
+                                            icon: const Icon(Icons.fact_check, size: 16),
+                                            label: const Text('Record Attendance & Notes', style: TextStyle(fontSize: 12)),
+                                          ),
                                         ),
-                                        onPressed: () {
-                                          showDialog(
-                                            context: context,
-                                            builder: (_) => RecordAttendanceDialog(consultation: c),
-                                          ).then((_) => _loadConsultations());
-                                        },
-                                        icon: const Icon(Icons.fact_check, size: 16),
-                                        label: const Text('Record Attendance & Notes'),
-                                      ),
+                                      ],
                                     ),
                                   ],
 

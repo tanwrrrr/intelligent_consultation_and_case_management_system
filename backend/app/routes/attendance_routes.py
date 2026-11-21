@@ -3,6 +3,7 @@ from app.utils.responses import success_response, error_response
 from app.database import get_db_cursor, check_db_connection
 from app.middlewares.auth_middleware import token_required, require_roles
 from app.services.sse_service import sse_manager
+from app.services.notification_service import create_notification, notify_admins
 
 attendance_bp = Blueprint('attendance', __name__, url_prefix='/api/attendance')
 
@@ -71,7 +72,8 @@ def record_attendance():
         with get_db_cursor(commit=True) as cursor:
             # 1. Verify consultation belongs to this lecturer
             cursor.execute("""
-                SELECT c.id, c.student_profile_id, c.lecturer_profile_id, c.title, c.status AS consult_status,
+                SELECT c.id, c.slot_id, c.student_profile_id, c.lecturer_profile_id, c.title,
+                       c.status AS consult_status, c.consultation_date, c.start_time, c.end_time,
                        sp.user_id AS student_user_id, u_student.full_name AS student_name
                 FROM consultations c
                 JOIN lecturer_profiles lp ON c.lecturer_profile_id = lp.id
@@ -84,6 +86,23 @@ def record_attendance():
             if not consult:
                 return error_response("Consultation not found or unauthorized", "NOT_FOUND", 404)
 
+            if (consult.get('consult_status') or '').upper() not in ('APPROVED', 'COMPLETED', 'NO_SHOW'):
+                return error_response(
+                    "Attendance can only be recorded for approved or completed consultations.",
+                    "INVALID_STATE",
+                    400
+                )
+
+            # Prevent flipping a COMPLETED consultation with existing student feedback to NO_SHOW/CANCELLED
+            if (consult.get('consult_status') or '').upper() == 'COMPLETED' and status != 'ATTENDED':
+                cursor.execute("SELECT id FROM feedback WHERE consultation_id = %s LIMIT 1", (consultation_id,))
+                if cursor.fetchone():
+                    return error_response(
+                        "Cannot change attendance away from ATTENDED because student feedback has already been submitted.",
+                        "INVALID_STATE",
+                        409
+                    )
+
             # 2. Insert or update attendance
             cursor.execute("""
                 INSERT INTO attendance (consultation_id, status, remarks, recorded_by_user_id, recorded_at)
@@ -95,8 +114,12 @@ def record_attendance():
                     recorded_at = CURRENT_TIMESTAMP
             """, (consultation_id, status, remarks if remarks else None, user_id))
             attendance_id = cursor.lastrowid
+            if not attendance_id:
+                cursor.execute("SELECT id FROM attendance WHERE consultation_id = %s LIMIT 1", (consultation_id,))
+                att_row = cursor.fetchone()
+                attendance_id = att_row['id'] if att_row else 0
 
-            # 3. Update consultation status
+            # 3. Update consultation status (and release slot if CANCELLED)
             new_consult_status = 'COMPLETED' if status == 'ATTENDED' else ('NO_SHOW' if status == 'STUDENT_NO_SHOW' else 'CANCELLED')
             cursor.execute("""
                 UPDATE consultations
@@ -104,15 +127,43 @@ def record_attendance():
                 WHERE id = %s
             """, (new_consult_status, consultation_id))
 
-            # 4. Notify student
+            if new_consult_status == 'CANCELLED':
+                if consult.get('slot_id'):
+                    cursor.execute("UPDATE consultation_slots SET is_available = TRUE WHERE id = %s", (consult['slot_id'],))
+                else:
+                    cursor.execute("""
+                        UPDATE consultation_slots SET is_available = TRUE
+                        WHERE lecturer_profile_id = %s AND slot_date = %s AND start_time = %s AND end_time = %s
+                    """, (consult['lecturer_profile_id'], consult['consultation_date'], consult['start_time'], consult['end_time']))
+
+            # 4. Notify student (in-app + FCM push)
             notif_body = f"Attendance marked as '{status.replace('_', ' ')}' for '{consult['title']}'."
             if remarks:
                 notif_body += f" Note: {remarks}"
 
-            cursor.execute("""
-                INSERT INTO notifications (user_id, title, body, type, reference_id, reference_type)
-                VALUES (%s, %s, %s, 'ATTENDANCE', %s, 'consultation')
-            """, (consult['student_user_id'], "Consultation Attendance Recorded", notif_body, consultation_id))
+            create_notification(
+                user_id=consult['student_user_id'],
+                title="Consultation Attendance Recorded",
+                body=notif_body,
+                notif_type="ATTENDANCE",
+                reference_id=consultation_id,
+                reference_type="consultation"
+            )
+
+            # 4b. Notify admins in real-time (in-app + SSE notification.created)
+            lecturer_name = g.current_user.get('full_name') or 'Lecturer'
+            student_name = consult.get('student_name') or 'Student'
+            admin_body = (
+                f"{lecturer_name} marked {student_name} as '{status.replace('_', ' ')}' "
+                f"for '{consult['title']}'."
+            )
+            notify_admins(
+                title="Attendance Updated",
+                body=admin_body,
+                notif_type="ATTENDANCE",
+                reference_id=consultation_id,
+                reference_type="consultation"
+            )
 
             # Publish real-time events to Admin Dashboard after successful commit
             sse_manager.publish(

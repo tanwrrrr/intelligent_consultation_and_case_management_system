@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/network/api_exception.dart';
 import '../models/feedback_models.dart';
 import '../services/feedback_service.dart';
 
@@ -27,6 +28,24 @@ class FeedbackProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool isFeedbackSubmitted(int consultationId) {
+    return _consultationFeedbackCache.containsKey(consultationId) &&
+        _consultationFeedbackCache[consultationId] != null;
+  }
+
+  void markSubmitted(int consultationId, {int rating = 5, String? comments}) {
+    _consultationFeedbackCache[consultationId] = FeedbackModel(
+      id: 0,
+      consultationId: consultationId,
+      studentProfileId: 0,
+      lecturerProfileId: 0,
+      rating: rating,
+      comments: comments,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    notifyListeners();
+  }
+
   Future<bool> submitFeedback({
     required int consultationId,
     required int rating,
@@ -43,11 +62,25 @@ class FeedbackProvider extends ChangeNotifier {
       );
       if (res['data'] != null) {
         _consultationFeedbackCache[consultationId] = FeedbackModel.fromJson(res['data'] as Map<String, dynamic>);
+      } else {
+        markSubmitted(consultationId, rating: rating, comments: comments);
       }
-      await fetchMyReviews();
+      try {
+        await fetchMyReviews(silent: true);
+      } catch (_) {}
+      _isLoading = false;
+      _errorMessage = null;
+      notifyListeners();
       return true;
     } catch (e) {
-      _errorMessage = e.toString();
+      if (e is ApiException && (e.statusCode == 409 || e.message.toLowerCase().contains('already been submitted'))) {
+        markSubmitted(consultationId, rating: rating, comments: comments);
+        _errorMessage = null;
+        _isLoading = false;
+        notifyListeners();
+        return true;
+      }
+      _errorMessage = e is ApiException ? e.userFriendlyMessage : e.toString();
       _isLoading = false;
       notifyListeners();
       return false;
@@ -74,23 +107,28 @@ class FeedbackProvider extends ChangeNotifier {
       _currentLecturerReviews = res['reviews'] as List<FeedbackModel>;
       _currentLecturerSummary = res['summary'] as LecturerReviewSummaryModel;
     } catch (e) {
-      _errorMessage = e.toString();
+      _errorMessage = e is ApiException ? e.userFriendlyMessage : e.toString();
     } finally {
       _isLoading = false;
       notifyListeners();
     }
   }
 
-  Future<void> fetchMyReviews() async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  Future<void> fetchMyReviews({bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
     try {
       _myReviews = await _service.getMyReviews();
+      _errorMessage = null;
     } catch (e) {
-      _errorMessage = e.toString();
+      if (!silent) {
+        _errorMessage = e is ApiException ? e.userFriendlyMessage : e.toString();
+      }
     } finally {
-      _isLoading = false;
+      if (!silent) _isLoading = false;
       notifyListeners();
     }
   }

@@ -65,4 +65,26 @@ class MessageService {
     final list = response['files'] as List? ?? [];
     return list.map((f) => MessageFileModel.fromJson(f)).toList();
   }
+
+  Future<Map<String, dynamic>> uploadFile({
+    required List<int> fileBytes,
+    required String fileName,
+    String contextType = 'messages',
+    String contextId = 'general',
+  }) async {
+    final response = await _apiClient.postMultipart(
+      '${ApiConstants.messages}/upload',
+      fileBytes: fileBytes,
+      filename: fileName,
+      fileField: 'file',
+      fields: {
+        'context_type': contextType,
+        'context_id': contextId,
+      },
+    );
+    if (response is Map<String, dynamic> && response['attachment'] != null) {
+      return response['attachment'] as Map<String, dynamic>;
+    }
+    return response as Map<String, dynamic>? ?? {};
+  }
 }

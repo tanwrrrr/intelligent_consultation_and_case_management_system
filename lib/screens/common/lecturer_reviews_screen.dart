@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/feedback_models.dart';
 import '../../providers/feedback_provider.dart';
 
@@ -89,7 +90,7 @@ class _LecturerReviewsScreenState extends State<LecturerReviewsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('${widget.lecturerTitle} ${widget.lecturerName} — Reviews'),
+        title: Text('${NameFormatter.formatLecturerName(title: widget.lecturerTitle, fullName: widget.lecturerName)} — Reviews'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),

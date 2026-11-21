@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/date_time_helper.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/case_models.dart';
 import '../../providers/case_provider.dart';
+import '../../providers/notification_provider.dart';
+import '../../widgets/app_dropdown.dart';
 import 'chat_screen.dart';
 
 class CaseDetailScreen extends StatefulWidget {
@@ -23,8 +27,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<CaseProvider>(context, listen: false).fetchCaseDetail(widget.caseId);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Provider.of<CaseProvider>(context, listen: false).fetchCaseDetail(widget.caseId);
+      NotificationProvider.instance?.fetchUnreadCount();
     });
   }
 
@@ -49,10 +54,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   void _showAddFollowupDialog(CaseModel caseModel) {
+    final formKey = GlobalKey<FormState>();
     final titleController = TextEditingController();
     final notesController = TextEditingController();
     final actionController = TextEditingController();
     double progress = (caseModel.progressPercentage).toDouble();
+    bool isSubmitting = false;
+    String? localError;
 
     showModalBottomSheet(
       context: context,
@@ -65,129 +73,195 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
           ),
           padding: EdgeInsets.only(
-            top: 24,
-            left: 24,
-            right: 24,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+            top: 20,
+            left: 20,
+            right: 20,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
           ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
+          child: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.roleLecturer.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(Icons.add_comment, color: AppColors.roleLecturer),
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Text(
+                          'Add Follow-Up Record',
+                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
+
+                  if (localError != null) ...[
                     Container(
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 14),
                       decoration: BoxDecoration(
-                        color: AppColors.roleLecturer.withValues(alpha: 0.12),
+                        color: AppColors.errorLight,
                         borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
                       ),
-                      child: const Icon(Icons.add_comment, color: AppColors.roleLecturer),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Text(
-                        'Add Follow-Up Record',
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline, color: AppColors.error, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              localError!,
+                              style: const TextStyle(color: AppColors.error, fontSize: 12.5),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(ctx),
                     ),
                   ],
-                ),
-                const Divider(height: 24),
 
-                // Title
-                TextField(
-                  controller: titleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Session / Follow-up Title',
-                    hintText: 'e.g. Literature Review Session, Final Guidance',
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // Notes
-                TextField(
-                  controller: notesController,
-                  maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'Progress Notes',
-                    hintText: 'Summarise what was discussed, reviewed, and the outcomes of this session...',
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // Action Items
-                TextField(
-                  controller: actionController,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Action Items (optional)',
-                    hintText: '1. Read Chapter 5\n2. Submit draft by Friday\n3. Review feedback',
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                // Progress Slider
-                Row(
-                  children: [
-                    const Text('Overall Progress: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    Text(
-                      '${progress.round()}%',
-                      style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 15),
+                  // Title
+                  TextFormField(
+                    controller: titleController,
+                    decoration: InputDecoration(
+                      labelText: 'Follow-up Title *',
+                      hintText: 'e.g. FYP Methodology Review, Progress Check',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
-                  ],
-                ),
-                Slider(
-                  value: progress,
-                  min: 0,
-                  max: 100,
-                  divisions: 20,
-                  label: '${progress.round()}%',
-                  onChanged: (val) => setSheet(() => progress = val),
-                ),
-                const SizedBox(height: 16),
+                    validator: (v) {
+                      final val = v?.trim() ?? '';
+                      if (val.isEmpty) return 'Title is required';
+                      if (val.length < 3) return 'Title must be at least 3 characters';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 14),
 
-                // Submit button
-                ElevatedButton.icon(
-                  onPressed: () async {
-                    final title = titleController.text.trim();
-                    final notes = notesController.text.trim();
-                    if (title.isEmpty || notes.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Title and Notes are required.'),
-                          backgroundColor: AppColors.error,
+                  // Notes
+                  TextFormField(
+                    controller: notesController,
+                    maxLines: 4,
+                    decoration: InputDecoration(
+                      labelText: 'Progress Notes *',
+                      hintText: 'Summarise what was discussed, reviewed, and recommendations provided...',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    validator: (v) {
+                      final val = v?.trim() ?? '';
+                      if (val.isEmpty) return 'Progress notes are required';
+                      if (val.length < 5) return 'Notes must be at least 5 characters';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Action Items
+                  TextFormField(
+                    controller: actionController,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: 'Action Items (optional)',
+                      hintText: '1. Complete Chapter 3\n2. Integrate API module\n3. Schedule next review',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Progress Slider
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Overall Progress: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryLight,
+                          borderRadius: BorderRadius.circular(6),
                         ),
-                      );
-                      return;
-                    }
-                    Navigator.pop(ctx);
-                    final caseProvider = Provider.of<CaseProvider>(context, listen: false);
-                    final ok = await caseProvider.addFollowup(
-                      widget.caseId,
-                      title: title,
-                      notes: notes,
-                      actionItems: actionController.text.trim(),
-                      progressPercentage: progress.round(),
-                    );
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(ok ? 'Follow-up added successfully!' : (caseProvider.errorMessage ?? 'Failed to add follow-up')),
-                          backgroundColor: ok ? AppColors.success : AppColors.error,
+                        child: Text(
+                          '${progress.round()}%',
+                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 14),
                         ),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.save_outlined),
-                  label: const Text('Save Follow-Up Record'),
-                ),
-              ],
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: progress,
+                    min: 0,
+                    max: 100,
+                    divisions: 20,
+                    activeColor: AppColors.primary,
+                    label: '${progress.round()}%',
+                    onChanged: (val) => setSheet(() => progress = val),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Submit button
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: isSubmitting
+                        ? null
+                        : () async {
+                            if (formKey.currentState?.validate() != true) return;
+                            setSheet(() {
+                              isSubmitting = true;
+                              localError = null;
+                            });
+
+                            final title = titleController.text.trim();
+                            final notes = notesController.text.trim();
+                            final actions = actionController.text.trim();
+
+                            final caseProvider = Provider.of<CaseProvider>(context, listen: false);
+                            final messenger = ScaffoldMessenger.of(context);
+                            final ok = await caseProvider.addFollowup(
+                              widget.caseId,
+                              title: title,
+                              notes: notes,
+                              actionItems: actions.isNotEmpty ? actions : null,
+                              progressPercentage: progress.round(),
+                            );
+
+                            if (!mounted || !ctx.mounted) return;
+
+                            if (ok) {
+                              Navigator.pop(ctx);
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text('Follow-up record added successfully!'),
+                                  backgroundColor: AppColors.success,
+                                ),
+                              );
+                            } else {
+                              setSheet(() {
+                                isSubmitting = false;
+                                localError = caseProvider.errorMessage ?? 'Failed to add follow-up record';
+                              });
+                            }
+                          },
+                    icon: isSubmitting
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.check, size: 18),
+                    label: Text(isSubmitting ? 'Saving...' : 'Save Follow-Up'),
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -196,88 +270,178 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   void _showUpdateStatusDialog(CaseModel caseModel) {
-    String selectedStatus = caseModel.status;
+    String selectedStatus = caseModel.status == 'OPEN' ? 'IN_PROGRESS' : caseModel.status;
     final summaryController = TextEditingController(text: caseModel.resolutionSummary ?? '');
     double progress = caseModel.progressPercentage.toDouble();
     final needsSummary = ['RESOLVED', 'CLOSED'];
+    bool isSubmitting = false;
+    String? localError;
 
     showDialog(
       context: context,
+      barrierDismissible: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setDialog) {
-        return AlertDialog(
-          title: const Text('Update Case Status'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('New Status:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedStatus,
-                  decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
-                  items: const [
-                    DropdownMenuItem(value: 'OPEN', child: Text('OPEN')),
-                    DropdownMenuItem(value: 'IN_PROGRESS', child: Text('IN PROGRESS')),
-                    DropdownMenuItem(value: 'RESOLVED', child: Text('RESOLVED')),
-                    DropdownMenuItem(value: 'CLOSED', child: Text('CLOSED')),
-                  ],
-                  onChanged: (val) => setDialog(() => selectedStatus = val ?? selectedStatus),
-                ),
-                const SizedBox(height: 12),
-                const Text('Progress %:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                Slider(
-                  value: progress,
-                  min: 0,
-                  max: 100,
-                  divisions: 20,
-                  label: '${progress.round()}%',
-                  onChanged: (val) => setDialog(() => progress = val),
-                ),
-                if (needsSummary.contains(selectedStatus)) ...[
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: summaryController,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Resolution Summary (required)',
-                      hintText: 'Summarise the final outcome and resolution of this case...',
-                    ),
+        // Prevent barrier dismiss while submitting by popping ourselves if needed
+        return PopScope(
+          canPop: !isSubmitting,
+          child: Dialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Update Case Status',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: AppColors.textPrimary),
+                      ),
+                      const SizedBox(height: 16),
+                      if (localError != null) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.error.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppColors.error),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.error_outline, color: AppColors.error, size: 16),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(localError!, style: const TextStyle(color: AppColors.error, fontSize: 12))),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      const Text('New Status:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 8),
+                      AppDropdown<String>(
+                        value: selectedStatus,
+                        items: const [
+                          AppDropdownItem(value: 'IN_PROGRESS', label: '🔵 IN PROGRESS'),
+                          AppDropdownItem(value: 'RESOLVED', label: '🟢 RESOLVED'),
+                          AppDropdownItem(value: 'CLOSED', label: '⚪ CLOSED'),
+                        ],
+                        onChanged: isSubmitting
+                            ? (val) {}
+                            : (val) {
+                                setDialog(() {
+                                  selectedStatus = val;
+                                  if (needsSummary.contains(selectedStatus)) {
+                                    progress = 100.0;
+                                  }
+                                  localError = null;
+                                });
+                              },
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Progress %:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '${progress.round()}%',
+                              style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF2563EB), fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: progress,
+                        min: 0,
+                        max: 100,
+                        divisions: 20,
+                        label: '${progress.round()}%',
+                        onChanged: isSubmitting
+                            ? null
+                            : (val) => setDialog(() => progress = val),
+                      ),
+                      if (needsSummary.contains(selectedStatus)) ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: summaryController,
+                          maxLines: 3,
+                          decoration: const InputDecoration(
+                            labelText: 'Resolution Summary (required)',
+                            hintText: 'Summarise the final outcome and resolution of this case...',
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+                            child: const Text('Cancel'),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
+                                    if (needsSummary.contains(selectedStatus) && summaryController.text.trim().isEmpty) {
+                                      setDialog(() {
+                                        localError = 'Resolution summary is required when closing or resolving a case.';
+                                      });
+                                      return;
+                                    }
+
+                                    setDialog(() {
+                                      isSubmitting = true;
+                                      localError = null;
+                                    });
+
+                                    final caseProvider = Provider.of<CaseProvider>(context, listen: false);
+                                    final ok = await caseProvider.updateCaseStatus(
+                                      widget.caseId,
+                                      status: selectedStatus,
+                                      resolutionSummary: summaryController.text.trim().isNotEmpty ? summaryController.text.trim() : null,
+                                      progressPercentage: progress.round(),
+                                    );
+
+                                    if (!mounted || !ctx.mounted) return;
+
+                                    if (ok) {
+                                      Navigator.pop(ctx);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Case status updated successfully!'),
+                                          backgroundColor: AppColors.success,
+                                        ),
+                                      );
+                                    } else {
+                                      setDialog(() {
+                                        isSubmitting = false;
+                                        localError = caseProvider.errorMessage ?? 'Failed to update case status. Please try again.';
+                                      });
+                                    }
+                                  },
+                            child: isSubmitting
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                : const Text('Update Status'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                if (needsSummary.contains(selectedStatus) && summaryController.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('Resolution summary required'), backgroundColor: AppColors.error),
-                  );
-                  return;
-                }
-                Navigator.pop(ctx);
-                final caseProvider = Provider.of<CaseProvider>(context, listen: false);
-                final ok = await caseProvider.updateCaseStatus(
-                  widget.caseId,
-                  status: selectedStatus,
-                  resolutionSummary: summaryController.text.trim().isNotEmpty ? summaryController.text.trim() : null,
-                  progressPercentage: progress.round(),
-                );
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(ok ? 'Case status updated!' : (caseProvider.errorMessage ?? 'Failed')),
-                      backgroundColor: ok ? AppColors.success : AppColors.error,
-                    ),
-                  );
-                }
-              },
-              child: const Text('Update Status'),
-            ),
-          ],
         );
       }),
     );
@@ -308,7 +472,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(caseModel.caseNumber),
+        title: Text(caseModel.title, overflow: TextOverflow.ellipsis),
         actions: [
           if (widget.isLecturer && caseModel.status != 'CLOSED')
             TextButton.icon(
@@ -401,7 +565,14 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
                       // People involved
                       if (!widget.isLecturer && caseModel.lecturerName != null)
-                        _infoRow(Icons.psychology, '${caseModel.lecturerTitle ?? ''} ${caseModel.lecturerName}', AppColors.roleLecturer),
+                        _infoRow(
+                          Icons.psychology,
+                          NameFormatter.formatLecturerName(
+                            title: caseModel.lecturerTitle,
+                            fullName: caseModel.lecturerName,
+                          ),
+                          AppColors.roleLecturer,
+                        ),
                       if (widget.isLecturer && caseModel.studentName != null)
                         _infoRow(Icons.person, '${caseModel.studentName} (${caseModel.studentIdNumber ?? ''})', AppColors.roleStudent),
                       if (widget.isLecturer && caseModel.program != null)
@@ -474,17 +645,28 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
                           onPressed: () {
+                            final targetUserId = widget.isLecturer ? caseModel.studentUserId : caseModel.lecturerUserId;
+                            if (targetUserId == null || targetUserId <= 0) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Cannot initiate chat: participant account not found.'),
+                                  backgroundColor: AppColors.error,
+                                ),
+                              );
+                              return;
+                            }
                             Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (_) => ChatScreen(
-                                  otherUserId: widget.isLecturer ? 1 : 2,
+                                  otherUserId: targetUserId,
                                   otherUserName: widget.isLecturer ? (caseModel.studentName ?? 'Student') : (caseModel.lecturerName ?? 'Lecturer'),
                                   otherUserRole: widget.isLecturer ? 'STUDENT' : 'LECTURER',
                                   otherUserTitle: widget.isLecturer ? null : caseModel.lecturerTitle,
                                   otherUserDepartment: caseModel.department,
                                   caseId: caseModel.id,
-                                  contextTitle: 'Case ${caseModel.caseNumber}: ${caseModel.title}',
+                                  contextTitle: caseModel.title,
+                                  caseStatus: caseModel.status,
                                 ),
                               ),
                             );
@@ -658,7 +840,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                           if (fu.createdAt != null) ...[
                             const SizedBox(height: 4),
                             Text(
-                              fu.createdAt!.length >= 10 ? fu.createdAt!.substring(0, 10) : fu.createdAt!,
+                              AppDateTimeHelper.formatLocalDate(fu.createdAt),
                               style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
                             ),
                           ],

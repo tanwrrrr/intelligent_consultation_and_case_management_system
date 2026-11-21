@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/routes/app_router.dart';
 import '../../providers/auth_provider.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
@@ -13,37 +16,92 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  static const String _rememberedEmailKey = 'last_remembered_email';
+
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _emailFocusNode = FocusNode();
+  final _passwordFocusNode = FocusNode();
+
   bool _obscurePassword = true;
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRememberedEmail();
+  }
+
+  Future<void> _loadRememberedEmail() async {
+    // Only persist and remember email on Web for Administrator Portal.
+    // On Android mobile, Student/Lecturer login should not retain old registration emails.
+    if (!kIsWeb) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedEmail = prefs.getString(_rememberedEmailKey);
+      if (savedEmail != null && savedEmail.isNotEmpty && mounted) {
+        if (_emailController.text.isEmpty) {
+          setState(() {
+            _emailController.text = savedEmail;
+          });
+        }
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _emailFocusNode.dispose();
+    _passwordFocusNode.dispose();
     super.dispose();
   }
 
   Future<void> _submitLogin() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final email = _emailController.text.trim();
     final password = _passwordController.text.trim();
 
-    final success = await authProvider.login(
-      email: email,
-      password: password,
-    );
+    // Persist remembered email only on Web for Administrator Portal
+    if (kIsWeb) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_rememberedEmailKey, email);
+      } catch (_) {}
+    }
+
+    setState(() => _isSubmitting = true);
+
+    bool success = false;
+    try {
+      success = await authProvider.login(
+        email: email,
+        password: password,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
+
+    if (success && mounted) {
+      if (kIsWeb) {
+        AppRouter.navigateToAdminDashboard(context);
+      }
+      return;
+    }
 
     if (!success && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(authProvider.errorMessage ?? 'Login failed. Please check credentials.'),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      // Clear password field only — keep the entered email intact.
+      // Error is displayed cleanly via the inline card banner above the form.
+      _passwordController.clear();
+      _passwordFocusNode.requestFocus();
     }
   }
 
@@ -51,7 +109,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
-    final isAuthenticating = authProvider.status == AuthStatus.loading;
+    final isAuthenticating = _isSubmitting || authProvider.status == AuthStatus.loading;
 
     return Scaffold(
       body: SafeArea(
@@ -82,28 +140,30 @@ class _LoginScreenState extends State<LoginScreen> {
                               color: AppColors.primaryLight,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(
-                              Icons.school_rounded,
+                            child: Icon(
+                              kIsWeb ? Icons.admin_panel_settings_rounded : Icons.school_rounded,
                               size: 40,
                               color: AppColors.primary,
                             ),
                           ),
                         ),
                         const SizedBox(height: 20),
-                        const Text(
-                          'Welcome Back',
+                        Text(
+                          kIsWeb ? 'Administrator Portal' : 'Welcome Back',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.bold,
                             color: AppColors.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 6),
-                        const Text(
-                          'Sign in to your consultation account',
+                        Text(
+                          kIsWeb
+                              ? 'Sign in with your administrator credentials'
+                              : 'Sign in to your consultation account',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 14,
                             color: AppColors.textSecondary,
                           ),
@@ -138,6 +198,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         // Email Field
                         TextFormField(
                           controller: _emailController,
+                          focusNode: _emailFocusNode,
+                          textInputAction: TextInputAction.next,
+                          onFieldSubmitted: (_) => _passwordFocusNode.requestFocus(),
                           keyboardType: TextInputType.emailAddress,
                           decoration: const InputDecoration(
                             labelText: 'Email Address',
@@ -155,7 +218,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         // Password Field
                         TextFormField(
                           controller: _passwordController,
+                          focusNode: _passwordFocusNode,
                           obscureText: _obscurePassword,
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => _submitLogin(),
                           decoration: InputDecoration(
                             labelText: 'Password',
                             prefixIcon: const Icon(Icons.lock_outline, color: AppColors.textSecondary),
@@ -203,26 +269,66 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 20),
 
-                        // Sign Up Prompt
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            const Text(
-                              "Don't have an account? ",
-                              style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
+                        // Sign Up Prompt (Mobile only — Student & Lecturer self-registration)
+                        // Web Administrator login is strictly Login-Only (no public registration).
+                        if (!kIsWeb) ...[
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              const Text(
+                                "Don't have an account? ",
+                                style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
+                              ),
+                              TextButton(
+                                onPressed: () async {
+                                  final authProv = Provider.of<AuthProvider>(context, listen: false);
+                                  authProv.clearError();
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                                  );
+                                  // Clean reset when returning to Login
+                                  if (!kIsWeb && mounted) {
+                                    setState(() {
+                                      _emailController.clear();
+                                      _passwordController.clear();
+                                    });
+                                    _formKey.currentState?.reset();
+                                    authProv.clearError();
+                                  }
+                                },
+                                child: const Text('Sign Up', style: TextStyle(fontWeight: FontWeight.bold)),
+                              ),
+                            ],
+                          ),
+                        ] else ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: AppColors.cardBorder.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                            TextButton(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(builder: (_) => const RegisterScreen()),
-                                );
-                              },
-                              child: const Text('Sign Up', style: TextStyle(fontWeight: FontWeight.bold)),
+                            child: const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.lock_clock_outlined, size: 16, color: AppColors.textSecondary),
+                                SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'Administrator accounts are provisioned via administrative bootstrap only.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary,
+                                      fontStyle: FontStyle.italic,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

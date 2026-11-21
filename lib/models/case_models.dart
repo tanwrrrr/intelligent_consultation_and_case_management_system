@@ -21,6 +21,9 @@ class CaseModel {
   final String? program;
   final String? faculty;
 
+  final int? studentUserId;
+  final int? lecturerUserId;
+
   final String? categoryName;
   final String? createdAt;
   final String? updatedAt;
@@ -43,6 +46,8 @@ class CaseModel {
     this.studentIdNumber,
     this.program,
     this.faculty,
+    this.studentUserId,
+    this.lecturerUserId,
     this.categoryName,
     this.createdAt,
     this.updatedAt,
@@ -73,6 +78,12 @@ class CaseModel {
       studentIdNumber: json['student_id_number'],
       program: json['program'],
       faculty: json['faculty'],
+      studentUserId: json['student_user_id'] is int
+          ? json['student_user_id']
+          : int.tryParse(json['student_user_id']?.toString() ?? ''),
+      lecturerUserId: json['lecturer_user_id'] is int
+          ? json['lecturer_user_id']
+          : int.tryParse(json['lecturer_user_id']?.toString() ?? ''),
       categoryName: json['category_name'],
       createdAt: json['created_at']?.toString(),
       updatedAt: json['updated_at']?.toString(),

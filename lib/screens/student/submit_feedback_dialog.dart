@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/consultation_models.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/consultation_provider.dart';
 import '../../providers/feedback_provider.dart';
 
 class SubmitFeedbackDialog extends StatefulWidget {
@@ -32,13 +35,28 @@ class _SubmitFeedbackDialogState extends State<SubmitFeedbackDialog> {
   }
 
   Future<void> _submit() async {
-    final provider = Provider.of<FeedbackProvider>(context, listen: false);
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final feedbackProvider = Provider.of<FeedbackProvider>(context, listen: false);
+    final consultationProvider = Provider.of<ConsultationProvider>(context, listen: false);
+    final commentText = _commentsController.text.trim();
 
-    final ok = await provider.submitFeedback(
+    // Proactively refresh Firebase ID token to prevent session expired 401
+    await authProvider.refreshToken(forceRefresh: true);
+
+    final ok = await feedbackProvider.submitFeedback(
       consultationId: widget.consultation.id,
       rating: _selectedRating,
-      comments: _commentsController.text.trim(),
+      comments: commentText,
     );
+
+    if (ok) {
+      // Only mark local consultation as reviewed when backend submit actually succeeded
+      consultationProvider.markConsultationFeedbackSubmitted(
+        widget.consultation.id,
+        _selectedRating.toDouble(),
+        commentText.isNotEmpty ? commentText : null,
+      );
+    }
 
     if (mounted) {
       if (ok) {
@@ -52,7 +70,7 @@ class _SubmitFeedbackDialogState extends State<SubmitFeedbackDialog> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(provider.errorMessage ?? 'Failed to submit review'),
+            content: Text(feedbackProvider.errorMessage ?? 'Failed to submit review'),
             backgroundColor: AppColors.error,
           ),
         );
@@ -112,8 +130,10 @@ class _SubmitFeedbackDialogState extends State<SubmitFeedbackDialog> {
                   children: [
                     Text(widget.consultation.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                     const SizedBox(height: 4),
-                    Text('Lecturer: ${widget.consultation.lecturerTitle ?? "Dr."} ${widget.consultation.lecturerName ?? "Lecturer"}',
-                        style: const TextStyle(fontSize: 12, color: AppColors.roleLecturer, fontWeight: FontWeight.w600)),
+                    Text(
+                      'Lecturer: ${NameFormatter.formatLecturerName(title: widget.consultation.lecturerTitle, fullName: widget.consultation.lecturerName)}',
+                      style: const TextStyle(fontSize: 12, color: AppColors.roleLecturer, fontWeight: FontWeight.w600),
+                    ),
                     const SizedBox(height: 2),
                     Text('${widget.consultation.consultationDate} • ${widget.consultation.startTime.substring(0, 5)} - ${widget.consultation.endTime.substring(0, 5)}',
                         style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),

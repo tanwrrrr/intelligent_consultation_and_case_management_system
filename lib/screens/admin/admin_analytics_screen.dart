@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:fl_chart/fl_chart.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/utils/csv_export_helper.dart';
+import '../../core/utils/file_download_helper.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/analytics_models.dart';
 import '../../providers/analytics_provider.dart';
 import '../../providers/admin_provider.dart';
+import '../../providers/auth_provider.dart';
+import '../../widgets/app_dropdown.dart';
 import 'components/admin_kpi_card.dart';
+import 'components/admin_toast.dart';
 
 class AdminAnalyticsScreen extends StatefulWidget {
   const AdminAnalyticsScreen({super.key});
@@ -17,7 +23,9 @@ class AdminAnalyticsScreen extends StatefulWidget {
 class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
   String _selectedDateRange = 'ALL';
   String _workloadSearch = '';
-  String _workloadSortBy = 'sessions';
+  String _workloadSortBy = 'sessions_desc';
+  String _workloadSortColumn = 'Total Sessions';
+  bool _workloadSortAscending = false;
 
   @override
   void initState() {
@@ -51,7 +59,49 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
     return '${_safePercent(value, total)}%';
   }
 
-  // 1. Export Consultations CSV
+  // Universal Excel (.xlsx) export helper with auto-fit columns and styled headers
+  Future<void> _exportExcelReport({
+    required String reportType,
+    required String filename,
+    required List<String> headers,
+    required List<List<dynamic>> rows,
+  }) async {
+    try {
+      final authProv = Provider.of<AuthProvider>(context, listen: false);
+      final bytes = await authProv.apiClient.postBytes(
+        ApiConstants.analyticsExportExcel,
+        body: {
+          'report_type': reportType,
+          'filename': filename,
+          'headers': headers,
+          'rows': rows,
+        },
+      );
+
+      triggerFileDownload(
+        bytes,
+        filename,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+
+      if (mounted) {
+        _showExportSuccess('$reportType report exported as Excel successfully!');
+      }
+    } catch (e) {
+      debugPrint('[Excel Export Error] Falling back to CSV: $e');
+      // Graceful fallback to CSV if backend export endpoint fails
+      CsvExportHelper.exportCsv(
+        filename: filename.replaceAll('.xlsx', '.csv'),
+        headers: headers,
+        rows: rows,
+      );
+      if (mounted) {
+        _showExportSuccess('$reportType report exported (CSV format).');
+      }
+    }
+  }
+
+  // 1. Export Consultations Report (.xlsx)
   void _exportConsultationsCsv() {
     final adminProv = Provider.of<AdminProvider>(context, listen: false);
     final consultations = adminProv.consultations;
@@ -83,7 +133,7 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
         c['lecturer_name'] ?? '',
         c['department'] ?? '',
         c['category_name'] ?? '',
-        c['consultation_date'] ?? '',
+        () { final d = c['consultation_date']; if (d == null) return ''; final s = d.toString(); return s.length >= 10 ? s.substring(0, 10) : s; }(),
         c['start_time'] ?? '',
         c['end_time'] ?? '',
         c['mode'] ?? '',
@@ -92,16 +142,16 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
       ];
     }).toList();
 
-    CsvExportHelper.exportCsv(
-      filename: 'UniConsult_Consultations_Report_${DateTime.now().toString().substring(0, 10)}.csv',
+    final dateStr = DateTime.now().toString().substring(0, 10);
+    _exportExcelReport(
+      reportType: 'Consultations',
+      filename: 'UniConsult_Consultations_Report_$dateStr.xlsx',
       headers: headers,
       rows: rows,
     );
-
-    _showExportSuccess('Consultations report exported successfully!');
   }
 
-  // 2. Export Attendance Report
+  // 2. Export Attendance Report (.xlsx)
   void _exportAttendanceCsv() {
     final adminProv = Provider.of<AdminProvider>(context, listen: false);
     final consultations = adminProv.consultations;
@@ -123,23 +173,23 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
         c['student_name'] ?? '',
         c['student_id_number'] ?? '',
         c['lecturer_name'] ?? '',
-        c['consultation_date'] ?? '',
+        () { final d = c['consultation_date']; if (d == null) return ''; final s = d.toString(); return s.length >= 10 ? s.substring(0, 10) : s; }(),
         c['attendance_status'] ?? 'NOT_RECORDED',
         c['mode'] ?? '',
         c['status'] ?? '',
       ];
     }).toList();
 
-    CsvExportHelper.exportCsv(
-      filename: 'UniConsult_Attendance_Report_${DateTime.now().toString().substring(0, 10)}.csv',
+    final dateStr = DateTime.now().toString().substring(0, 10);
+    _exportExcelReport(
+      reportType: 'Attendance',
+      filename: 'UniConsult_Attendance_Report_$dateStr.xlsx',
       headers: headers,
       rows: rows,
     );
-
-    _showExportSuccess('Attendance compliance report exported successfully!');
   }
 
-  // 3. Export Feedback Report
+  // 3. Export Feedback Report (.xlsx)
   void _exportFeedbackCsv() {
     final adminProv = Provider.of<AdminProvider>(context, listen: false);
     final feedback = adminProv.feedbackList;
@@ -164,20 +214,20 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
         f['department'] ?? '',
         f['rating'] ?? 5,
         f['comments'] ?? '',
-        f['created_at']?.toString().substring(0, 10) ?? '',
+        () { final d = f['created_at']; if (d == null) return ''; final s = d.toString(); return s.length >= 10 ? s.substring(0, 10) : s; }(),
       ];
     }).toList();
 
-    CsvExportHelper.exportCsv(
-      filename: 'UniConsult_Feedback_Ratings_Report_${DateTime.now().toString().substring(0, 10)}.csv',
+    final dateStr = DateTime.now().toString().substring(0, 10);
+    _exportExcelReport(
+      reportType: 'Feedback',
+      filename: 'UniConsult_Feedback_Ratings_Report_$dateStr.xlsx',
       headers: headers,
       rows: rows,
     );
-
-    _showExportSuccess('Feedback & satisfaction report exported successfully!');
   }
 
-  // 4. Export Cases Report
+  // 4. Export Cases Report (.xlsx)
   void _exportCasesCsv() {
     final adminProv = Provider.of<AdminProvider>(context, listen: false);
     final cases = adminProv.cases;
@@ -204,20 +254,20 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
         '${c['progress_percentage'] ?? 0}%',
         c['followup_count'] ?? 0,
         c['resolution_summary'] ?? 'N/A',
-        c['created_at']?.toString().substring(0, 10) ?? '',
+        () { final d = c['created_at']; if (d == null) return ''; final s = d.toString(); return s.length >= 10 ? s.substring(0, 10) : s; }(),
       ];
     }).toList();
 
-    CsvExportHelper.exportCsv(
-      filename: 'UniConsult_Cases_Mentorship_Report_${DateTime.now().toString().substring(0, 10)}.csv',
+    final dateStr = DateTime.now().toString().substring(0, 10);
+    _exportExcelReport(
+      reportType: 'Cases',
+      filename: 'UniConsult_Cases_Mentorship_Report_$dateStr.xlsx',
       headers: headers,
       rows: rows,
     );
-
-    _showExportSuccess('Case monitoring report exported successfully!');
   }
 
-  // 5. Export Workload CSV
+  // 5. Export Workload Report (.xlsx)
   void _exportWorkloadCsv() {
     final analytics = Provider.of<AnalyticsProvider>(context, listen: false);
     final lecturers = analytics.lecturerWorkload;
@@ -256,22 +306,17 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
       ];
     }).toList();
 
-    CsvExportHelper.exportCsv(
-      filename: 'UniConsult_Lecturer_Workload_Report_${DateTime.now().toString().substring(0, 10)}.csv',
+    final dateStr = DateTime.now().toString().substring(0, 10);
+    _exportExcelReport(
+      reportType: 'Workload',
+      filename: 'UniConsult_Lecturer_Workload_Report_$dateStr.xlsx',
       headers: headers,
       rows: rows,
     );
-
-    _showExportSuccess('Lecturer workload report exported successfully!');
   }
 
   void _showExportSuccess(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: const Color(0xFF10B981),
-      ),
-    );
+    AdminToast.showSuccess(context, message, title: 'Export Successful');
   }
 
   @override
@@ -471,7 +516,7 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
                   children: [
                     Icon(Icons.event_note_rounded, size: 18, color: Color(0xFF2563EB)),
                     SizedBox(width: 10),
-                    Text('Export Consultations (.csv)', style: TextStyle(fontSize: 13)),
+                    Text('Export Consultations (.xlsx)', style: TextStyle(fontSize: 13)),
                   ],
                 ),
               ),
@@ -481,7 +526,7 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
                   children: [
                     Icon(Icons.how_to_reg_rounded, size: 18, color: Color(0xFF10B981)),
                     SizedBox(width: 10),
-                    Text('Export Attendance & No-Shows (.csv)', style: TextStyle(fontSize: 13)),
+                    Text('Export Attendance & No-Shows (.xlsx)', style: TextStyle(fontSize: 13)),
                   ],
                 ),
               ),
@@ -491,7 +536,7 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
                   children: [
                     Icon(Icons.star_rounded, size: 18, color: Color(0xFFF59E0B)),
                     SizedBox(width: 10),
-                    Text('Export Feedback & Ratings (.csv)', style: TextStyle(fontSize: 13)),
+                    Text('Export Feedback & Ratings (.xlsx)', style: TextStyle(fontSize: 13)),
                   ],
                 ),
               ),
@@ -501,7 +546,7 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
                   children: [
                     Icon(Icons.folder_shared_rounded, size: 18, color: Color(0xFF7C3AED)),
                     SizedBox(width: 10),
-                    Text('Export Case Mentorship (.csv)', style: TextStyle(fontSize: 13)),
+                    Text('Export Case Mentorship (.xlsx)', style: TextStyle(fontSize: 13)),
                   ],
                 ),
               ),
@@ -512,7 +557,7 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
                   children: [
                     Icon(Icons.badge_rounded, size: 18, color: Color(0xFF0D9488)),
                     SizedBox(width: 10),
-                    Text('Export Lecturer Workload (.csv)', style: TextStyle(fontSize: 13)),
+                    Text('Export Lecturer Workload (.xlsx)', style: TextStyle(fontSize: 13)),
                   ],
                 ),
               ),
@@ -1208,21 +1253,44 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
     );
   }
 
-  // Workload Monitoring Table
+  // Workload Monitoring Table (Full Card Width, Responsive Layout & Active Sorting)
   Widget _buildWorkloadMonitoringTable(List<LecturerWorkloadModel> lecturers) {
     var filtered = lecturers.where((l) {
       if (_workloadSearch.isEmpty) return true;
-      return l.name.toLowerCase().contains(_workloadSearch.toLowerCase()) ||
-          l.department.toLowerCase().contains(_workloadSearch.toLowerCase());
+      final q = _workloadSearch.toLowerCase();
+      final formattedName = NameFormatter.formatLecturerName(title: l.position, fullName: l.name).toLowerCase();
+      return l.name.toLowerCase().contains(q) ||
+          formattedName.contains(q) ||
+          l.department.toLowerCase().contains(q);
     }).toList();
 
     filtered.sort((a, b) {
-      if (_workloadSortBy == 'rating') {
-        return b.avgRating.compareTo(a.avgRating);
-      } else if (_workloadSortBy == 'completion') {
-        return b.completionRatePct.compareTo(a.completionRatePct);
+      int cmp = 0;
+      switch (_workloadSortColumn) {
+        case 'Lecturer':
+          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          break;
+        case 'Department':
+          cmp = a.department.toLowerCase().compareTo(b.department.toLowerCase());
+          break;
+        case 'Completed':
+          cmp = a.completed.compareTo(b.completed);
+          break;
+        case 'Active Cases':
+          cmp = a.activeCases.compareTo(b.activeCases);
+          break;
+        case 'Completion Rate':
+          cmp = a.completionRatePct.compareTo(b.completionRatePct);
+          break;
+        case 'Avg Rating':
+          cmp = a.avgRating.compareTo(b.avgRating);
+          break;
+        case 'Total Sessions':
+        default:
+          cmp = a.totalConsultations.compareTo(b.totalConsultations);
+          break;
       }
-      return b.totalConsultations.compareTo(a.totalConsultations);
+      return _workloadSortAscending ? cmp : -cmp;
     });
 
     return Container(
@@ -1231,17 +1299,25 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Lecturer Workload & Supervision Monitoring', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                  Text('Lecturer Workload & Supervision Monitoring', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
                   SizedBox(height: 2),
                   Text('Active consultations, case loads, completion rates, and average ratings by academic staff', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                 ],
@@ -1254,35 +1330,62 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
                     height: 38,
                     child: TextField(
                       decoration: InputDecoration(
-                        hintText: 'Search lecturer...',
+                        hintText: 'Search lecturer or dept...',
                         hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                         prefixIcon: const Icon(Icons.search, size: 16, color: Color(0xFF64748B)),
                         contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 10),
+                        filled: true,
+                        fillColor: Colors.white,
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
+                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
                       ),
                       onChanged: (val) => setState(() => _workloadSearch = val),
                     ),
                   ),
                   const SizedBox(width: 10),
-                  // Sort By
-                  Container(
-                    height: 38,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFCBD5E1)),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _workloadSortBy,
-                        items: const [
-                          DropdownMenuItem(value: 'sessions', child: Text('Sort by Sessions', style: TextStyle(fontSize: 12))),
-                          DropdownMenuItem(value: 'rating', child: Text('Sort by Rating', style: TextStyle(fontSize: 12))),
-                          DropdownMenuItem(value: 'completion', child: Text('Sort by Completion', style: TextStyle(fontSize: 12))),
-                        ],
-                        onChanged: (val) => setState(() => _workloadSortBy = val ?? 'sessions'),
-                      ),
-                    ),
+                  // Sort By Dropdown (Anchored directly beneath field)
+                  AppDropdown<String>(
+                    value: _workloadSortBy,
+                    width: 190,
+                    items: const [
+                      AppDropdownItem(value: 'sessions_desc', label: 'Most Sessions'),
+                      AppDropdownItem(value: 'sessions_asc', label: 'Fewest Sessions'),
+                      AppDropdownItem(value: 'completion_desc', label: 'Highest Completion Rate'),
+                      AppDropdownItem(value: 'completion_asc', label: 'Lowest Completion Rate'),
+                      AppDropdownItem(value: 'rating_desc', label: 'Highest Rating'),
+                      AppDropdownItem(value: 'name_asc', label: 'Lecturer Name A–Z'),
+                    ],
+                    onChanged: (val) {
+                      setState(() {
+                        _workloadSortBy = val;
+                        switch (val) {
+                          case 'sessions_desc':
+                            _workloadSortColumn = 'Total Sessions';
+                            _workloadSortAscending = false;
+                            break;
+                          case 'sessions_asc':
+                            _workloadSortColumn = 'Total Sessions';
+                            _workloadSortAscending = true;
+                            break;
+                          case 'completion_desc':
+                            _workloadSortColumn = 'Completion Rate';
+                            _workloadSortAscending = false;
+                            break;
+                          case 'completion_asc':
+                            _workloadSortColumn = 'Completion Rate';
+                            _workloadSortAscending = true;
+                            break;
+                          case 'rating_desc':
+                            _workloadSortColumn = 'Avg Rating';
+                            _workloadSortAscending = false;
+                            break;
+                          case 'name_asc':
+                            _workloadSortColumn = 'Lecturer';
+                            _workloadSortAscending = true;
+                            break;
+                        }
+                      });
+                    },
                   ),
                 ],
               ),
@@ -1291,53 +1394,213 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
           const SizedBox(height: 16),
           if (filtered.isEmpty)
             const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
+              padding: EdgeInsets.symmetric(vertical: 36),
               child: Center(
-                child: Text('No lecturer workload records available', style: TextStyle(color: Color(0xFF64748B))),
+                child: Text('No lecturer workload records available', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
               ),
             )
           else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
-                columnSpacing: 24,
-                columns: const [
-                  DataColumn(label: Text('Lecturer', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Department', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Total Sessions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Completed', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Active Cases', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Completion Rate', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Avg Rating', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                ],
-                rows: filtered.map((l) {
-                  final compRate = l.completionRatePct.isFinite ? l.completionRatePct : 0.0;
-                  final avgR = l.avgRating.isFinite ? l.avgRating : 0.0;
-                  return DataRow(
-                    cells: [
-                      DataCell(Text('${l.position} ${l.name}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5))),
-                      DataCell(Text(l.department, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
-                      DataCell(Text('${l.totalConsultations}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5))),
-                      DataCell(Text('${l.completed}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF10B981), fontWeight: FontWeight.bold))),
-                      DataCell(Text('${l.activeCases}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF7C3AED), fontWeight: FontWeight.bold))),
-                      DataCell(Text('${compRate.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600))),
-                      DataCell(
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+            Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  // Full-width responsive header
+                  Container(
+                    height: 42,
+                    color: const Color(0xFFF8FAFC),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        _buildWorkloadHeaderCol('Lecturer', flex: 3),
+                        _buildWorkloadHeaderCol('Department', flex: 3),
+                        _buildWorkloadHeaderCol('Total Sessions', flex: 2, alignment: Alignment.center),
+                        _buildWorkloadHeaderCol('Completed', flex: 2, alignment: Alignment.center),
+                        _buildWorkloadHeaderCol('Active Cases', flex: 2, alignment: Alignment.center),
+                        _buildWorkloadHeaderCol('Completion Rate', flex: 2, alignment: Alignment.center),
+                        _buildWorkloadHeaderCol('Avg Rating', flex: 2, alignment: Alignment.center),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                  // Data rows
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: filtered.length,
+                    separatorBuilder: (context, index) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                    itemBuilder: (context, idx) {
+                      final l = filtered[idx];
+                      final compRate = l.completionRatePct.isFinite ? l.completionRatePct : 0.0;
+                      final avgR = l.avgRating.isFinite ? l.avgRating : 0.0;
+                      final displayName = NameFormatter.formatLecturerName(title: l.position, fullName: l.name);
+
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        color: idx % 2 == 1 ? const Color(0xFFFAFAFA) : Colors.white,
+                        child: Row(
                           children: [
-                            const Icon(Icons.star_rounded, size: 16, color: Color(0xFFF59E0B)),
-                            const SizedBox(width: 4),
-                            Text(avgR > 0 ? avgR.toStringAsFixed(2) : '0.00', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                            // Lecturer
+                            Expanded(
+                              flex: 3,
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 14,
+                                    backgroundColor: const Color(0xFFEFF6FF),
+                                    child: Text(
+                                      displayName.isNotEmpty ? displayName[0] : 'L',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      displayName,
+                                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            // Department
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                l.department,
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            // Total Sessions
+                            Expanded(
+                              flex: 2,
+                              child: Align(
+                                alignment: Alignment.center,
+                                child: Text('${l.totalConsultations}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+                              ),
+                            ),
+                            // Completed
+                            Expanded(
+                              flex: 2,
+                              child: Align(
+                                alignment: Alignment.center,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFECFDF5),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text('${l.completed}', style: const TextStyle(fontSize: 12, color: Color(0xFF059669), fontWeight: FontWeight.bold)),
+                                ),
+                              ),
+                            ),
+                            // Active Cases
+                            Expanded(
+                              flex: 2,
+                              child: Align(
+                                alignment: Alignment.center,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF5F3FF),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text('${l.activeCases}', style: const TextStyle(fontSize: 12, color: Color(0xFF7C3AED), fontWeight: FontWeight.bold)),
+                                ),
+                              ),
+                            ),
+                            // Completion Rate
+                            Expanded(
+                              flex: 2,
+                              child: Align(
+                                alignment: Alignment.center,
+                                child: Text('${compRate.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B))),
+                              ),
+                            ),
+                            // Avg Rating
+                            Expanded(
+                              flex: 2,
+                              child: Align(
+                                alignment: Alignment.center,
+                                child: l.reviewCount > 0 && avgR > 0
+                                    ? Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.star_rounded, size: 16, color: Color(0xFFF59E0B)),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            avgR.toStringAsFixed(2),
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          Text('(${l.reviewCount})', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                                        ],
+                                      )
+                                    : const Text('Not rated', style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8), fontStyle: FontStyle.italic)),
+                              ),
+                            ),
                           ],
                         ),
-                      ),
-                    ],
-                  );
-                }).toList(),
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildWorkloadHeaderCol(String title, {required int flex, Alignment alignment = Alignment.centerLeft}) {
+    final isActive = _workloadSortColumn == title;
+    return Expanded(
+      flex: flex,
+      child: Align(
+        alignment: alignment,
+        child: InkWell(
+          onTap: () {
+            setState(() {
+              if (_workloadSortColumn == title) {
+                _workloadSortAscending = !_workloadSortAscending;
+              } else {
+                _workloadSortColumn = title;
+                _workloadSortAscending = (title == 'Lecturer' || title == 'Department');
+              }
+            });
+          },
+          borderRadius: BorderRadius.circular(4),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title.toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: isActive ? const Color(0xFF2563EB) : const Color(0xFF475569),
+                    letterSpacing: 0.3,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Icon(
+                  isActive
+                      ? (_workloadSortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded)
+                      : Icons.unfold_more_rounded,
+                  size: 13,
+                  color: isActive ? const Color(0xFF2563EB) : const Color(0xFF94A3B8),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

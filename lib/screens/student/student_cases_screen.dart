@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../providers/case_provider.dart';
 import '../common/case_detail_screen.dart';
 
@@ -80,7 +81,7 @@ class _StudentCasesScreenState extends State<StudentCasesScreen> {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
-                children: ['ALL', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((status) {
+                children: ['ALL', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((status) {
                   final isSelected = _selectedFilter == status;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -113,14 +114,16 @@ class _StudentCasesScreenState extends State<StudentCasesScreen> {
                             Icon(Icons.folder_shared_outlined, size: 64, color: AppColors.roleStudent.withValues(alpha: 0.4)),
                             const SizedBox(height: 16),
                             Text(
-                              'No "$_selectedFilter" cases found.',
+                              _selectedFilter == 'ALL'
+                                  ? 'No cases on record'
+                                  : 'No "$_selectedFilter" cases found',
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 8),
                             const Padding(
                               padding: EdgeInsets.symmetric(horizontal: 32),
                               child: Text(
-                                'When a lecturer opens an ongoing consultation case for you, you can track progress and action items here.',
+                                'You do not have any active or past cases.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: AppColors.textSecondary),
                               ),
@@ -146,77 +149,100 @@ class _StudentCasesScreenState extends State<StudentCasesScreen> {
                                   MaterialPageRoute(
                                     builder: (_) => CaseDetailScreen(caseId: c.id, isLecturer: false),
                                   ),
-                                ).then((_) => _loadCases());
+                                ).then((_) {
+                                  if (mounted) {
+                                    Provider.of<CaseProvider>(context, listen: false).fetchCases(status: _selectedFilter, silent: true);
+                                  }
+                                });
                               },
                               child: Padding(
                                 padding: const EdgeInsets.all(16),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    // Top Row
+                                    // Top Row: Badges in a Wrap inside Expanded + Trailing Icon
                                     Row(
+                                      crossAxisAlignment: CrossAxisAlignment.center,
                                       children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: AppColors.primaryLight,
-                                            borderRadius: BorderRadius.circular(6),
-                                          ),
-                                          child: Text(
-                                            c.caseNumber,
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.primary),
+                                        Expanded(
+                                          child: Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
+                                            children: [
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.primaryLight,
+                                                  borderRadius: BorderRadius.circular(6),
+                                                ),
+                                                child: const Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(Icons.school_outlined, size: 12, color: AppColors.primary),
+                                                    SizedBox(width: 4),
+                                                    Text(
+                                                      'Consultation Case',
+                                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.primary),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: statusColor.withValues(alpha: 0.12),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  c.status.replaceAll('_', ' '),
+                                                  style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 11),
+                                                ),
+                                              ),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: priorityColor.withValues(alpha: 0.12),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  c.priority,
+                                                  style: TextStyle(color: priorityColor, fontWeight: FontWeight.bold, fontSize: 11),
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                         const SizedBox(width: 8),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: statusColor.withValues(alpha: 0.12),
-                                            borderRadius: BorderRadius.circular(6),
-                                          ),
-                                          child: Text(
-                                            c.status.replaceAll('_', ' '),
-                                            style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 11),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: priorityColor.withValues(alpha: 0.12),
-                                            borderRadius: BorderRadius.circular(6),
-                                          ),
-                                          child: Text(
-                                            c.priority,
-                                            style: TextStyle(color: priorityColor, fontWeight: FontWeight.bold, fontSize: 11),
-                                          ),
-                                        ),
-                                        const Spacer(),
                                         const Icon(Icons.arrow_forward_ios, size: 14, color: AppColors.textMuted),
                                       ],
                                     ),
                                     const SizedBox(height: 10),
 
-                                    // Title
+                                    // Title: Wrapped to prevent overflow
                                     Text(
                                       c.title,
-                                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
                                     const SizedBox(height: 6),
 
-                                    // Lecturer info
+                                    // Lecturer info: Wrapped in Expanded to prevent RenderFlex 55px overflow
                                     Row(
                                       children: [
-                                        const Icon(Icons.psychology, size: 14, color: AppColors.roleLecturer),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          '${c.lecturerTitle ?? ''} ${c.lecturerName ?? 'Lecturer'}',
-                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.roleLecturer),
+                                        const Icon(Icons.psychology, size: 15, color: AppColors.roleLecturer),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            c.department != null && c.department!.isNotEmpty
+                                                ? '${NameFormatter.formatLecturerName(title: c.lecturerTitle, fullName: c.lecturerName)} • ${c.department}'
+                                                : NameFormatter.formatLecturerName(title: c.lecturerTitle, fullName: c.lecturerName),
+                                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.roleLecturer),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
-                                        if (c.department != null) ...[
-                                          const SizedBox(width: 6),
-                                          Text('• ${c.department}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                                        ],
                                       ],
                                     ),
                                     const SizedBox(height: 8),

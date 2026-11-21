@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/user_model.dart';
 import '../../providers/attendance_waitlist_provider.dart';
 import '../../providers/auth_provider.dart';
@@ -180,7 +181,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                               const SizedBox(height: 6),
 
                               if (isStudent && item.lecturerName != null)
-                                Text('Lecturer: ${item.lecturerTitle ?? ""} ${item.lecturerName}',
+                                Text('Lecturer: ${NameFormatter.formatLecturerName(title: item.lecturerTitle ?? "", fullName: item.lecturerName!)}',
                                     style: const TextStyle(fontSize: 12, color: AppColors.roleLecturer, fontWeight: FontWeight.w600)),
                               if (!isStudent && item.studentName != null)
                                 Text('Student: ${item.studentName} (${item.studentIdNumber ?? ""})',
@@ -188,8 +189,10 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
 
                               if (item.consultationDate != null) ...[
                                 const SizedBox(height: 4),
-                                Text('${item.consultationDate} • ${item.startTime?.substring(0, 5) ?? ""} - ${item.endTime?.substring(0, 5) ?? ""}',
-                                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                                Text(
+                                  '${item.consultationDate} • ${(item.startTime != null && item.startTime!.length >= 5) ? item.startTime!.substring(0, 5) : (item.startTime ?? "")} - ${(item.endTime != null && item.endTime!.length >= 5) ? item.endTime!.substring(0, 5) : (item.endTime ?? "")}',
+                                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                ),
                               ],
 
                               if (item.remarks != null && item.remarks!.isNotEmpty) ...[

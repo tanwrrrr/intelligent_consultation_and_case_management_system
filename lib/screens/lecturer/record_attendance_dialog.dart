@@ -38,7 +38,7 @@ class _RecordAttendanceDialogState extends State<RecordAttendanceDialog> {
       if (ok) {
         final messenger = ScaffoldMessenger.of(context);
         Navigator.pop(context, true);
-        await consultProvider.fetchLecturerConsultations();
+        await consultProvider.fetchLecturerConsultations(silent: true);
         messenger.showSnackBar(
           SnackBar(
             content: Text('Attendance marked as ${_selectedStatus.replaceAll('_', ' ')}!'),
@@ -111,7 +111,7 @@ class _RecordAttendanceDialogState extends State<RecordAttendanceDialog> {
                     Text('Student: ${widget.consultation.studentName ?? "Student"} (${widget.consultation.studentIdNumber ?? ""})',
                         style: const TextStyle(fontSize: 12, color: AppColors.roleStudent, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 2),
-                    Text('${widget.consultation.consultationDate} • ${widget.consultation.startTime.substring(0, 5)} - ${widget.consultation.endTime.substring(0, 5)}',
+                    Text('${widget.consultation.consultationDate} • ${widget.consultation.formattedTimeRange}',
                         style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
                   ],
                 ),

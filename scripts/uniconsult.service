@@ -1,0 +1,32 @@
+[Unit]
+Description=UniConsult Intelligent Consultation & Case Management Backend (Flask/Gunicorn)
+After=network.target
+
+[Service]
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/uniconsult/backend
+Environment="PATH=/home/ubuntu/uniconsult/backend/venv/bin"
+EnvironmentFile=/home/ubuntu/uniconsult/backend/.env
+# Using single gthread worker (1 worker, 16 threads) so in-memory SSE tickets and real-time subscriber queues are shared across all requests
+# Binds strictly to 127.0.0.1:5000 (localhost only) behind Nginx reverse proxy
+ExecStart=/home/ubuntu/uniconsult/backend/venv/bin/gunicorn \
+    --workers 1 \
+    --threads 16 \
+    --worker-class gthread \
+    --bind 127.0.0.1:5000 \
+    --timeout 120 \
+    --access-logfile - \
+    --error-logfile - \
+    run:app
+
+Restart=always
+RestartSec=5
+
+# Restrictive security sandboxing
+PrivateTmp=true
+ProtectSystem=full
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

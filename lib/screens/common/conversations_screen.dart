@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/date_time_helper.dart';
 import '../../providers/message_provider.dart';
 import 'chat_screen.dart';
 
@@ -23,8 +24,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
     });
   }
 
-  void _loadConversations() {
-    Provider.of<MessageProvider>(context, listen: false).fetchConversations();
+  void _loadConversations({bool silent = false}) {
+    final prov = Provider.of<MessageProvider>(context, listen: false);
+    prov.fetchConversations(silent: silent || prov.conversations.isNotEmpty);
   }
 
   @override
@@ -43,7 +45,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
       final q = _searchQuery.toLowerCase();
       return c.otherUserName.toLowerCase().contains(q) ||
           (c.otherUserDepartment?.toLowerCase().contains(q) ?? false) ||
-          c.lastMessage.toLowerCase().contains(q);
+          c.lastMessage.toLowerCase().contains(q) ||
+          (c.caseTitle?.toLowerCase().contains(q) ?? false) ||
+          (c.consultationTitle?.toLowerCase().contains(q) ?? false);
     }).toList();
 
     return Scaffold(
@@ -65,7 +69,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
             child: TextField(
               controller: _searchController,
               decoration: InputDecoration(
-                hintText: 'Search conversations...',
+                hintText: 'Search conversations, cases, consultations...',
                 prefixIcon: const Icon(Icons.search, size: 20),
                 suffixIcon: _searchQuery.isNotEmpty
                     ? IconButton(
@@ -123,7 +127,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                                   radius: 24,
                                   backgroundColor: roleColor.withValues(alpha: 0.15),
                                   child: Icon(
-                                    isLecturer ? Icons.psychology : Icons.person,
+                                    Icons.person,
                                     color: roleColor,
                                   ),
                                 ),
@@ -182,7 +186,56 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                             subtitle: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (conv.otherUserDepartment != null)
+                                if (conv.caseTitle != null && conv.caseTitle!.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2, bottom: 2),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.folder_shared_outlined, size: 12, color: AppColors.primary),
+                                        const SizedBox(width: 4),
+                                        Expanded(
+                                          child: Text(
+                                            'Case: ${conv.caseTitle}',
+                                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.primary),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (conv.caseStatus != null)
+                                          Container(
+                                            margin: const EdgeInsets.only(left: 4),
+                                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.primaryLight,
+                                              borderRadius: BorderRadius.circular(3),
+                                            ),
+                                            child: Text(
+                                              conv.caseStatus!.replaceAll('_', ' '),
+                                              style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: AppColors.primaryDark),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  )
+                                else if (conv.consultationTitle != null && conv.consultationTitle!.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2, bottom: 2),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.calendar_today_outlined, size: 12, color: AppColors.primary),
+                                        const SizedBox(width: 4),
+                                        Expanded(
+                                          child: Text(
+                                            'Consultation: ${conv.consultationTitle}',
+                                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.primary),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                else if (conv.otherUserDepartment != null)
                                   Text(
                                     conv.otherUserDepartment!,
                                     style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
@@ -207,7 +260,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  conv.lastMessageTime.length >= 10 ? conv.lastMessageTime.substring(5, 10) : '',
+                                  AppDateTimeHelper.formatShortChatListTime(conv.lastMessageTime),
                                   style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
                                 ),
                                 const SizedBox(height: 4),
@@ -226,9 +279,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                                     otherUserDepartment: conv.otherUserDepartment,
                                     consultationId: conv.consultationId,
                                     caseId: conv.caseId,
+                                    contextTitle: conv.caseTitle ?? conv.consultationTitle,
+                                    caseStatus: conv.caseStatus,
                                   ),
                                 ),
-                              ).then((_) => _loadConversations());
+                              ).then((_) => _loadConversations(silent: true));
                             },
                           );
                         },

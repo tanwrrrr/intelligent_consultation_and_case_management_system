@@ -43,6 +43,7 @@ def create_app(config_name='development'):
     from app.routes.analytics_routes import analytics_bp
     from app.routes.admin_event_routes import admin_events_bp
     from app.routes.file_routes import file_bp
+    from app.routes.directory_routes import directory_bp
 
     app.register_blueprint(health_bp)
     app.register_blueprint(auth_bp)
@@ -58,6 +59,7 @@ def create_app(config_name='development'):
     app.register_blueprint(analytics_bp, url_prefix='/api/analytics')
     app.register_blueprint(admin_events_bp)
     app.register_blueprint(file_bp)
+    app.register_blueprint(directory_bp)
 
     # Global Error Handlers
     @app.errorhandler(400)

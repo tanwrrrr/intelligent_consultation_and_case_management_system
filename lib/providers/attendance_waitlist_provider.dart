@@ -26,18 +26,21 @@ class AttendanceWaitlistProvider extends ChangeNotifier {
   }
 
   // Attendance
-  Future<void> fetchAttendanceHistory() async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  Future<void> fetchAttendanceHistory({bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
     try {
       final res = await _service.getAttendanceHistory();
       _attendanceHistory = res['history'] as List<AttendanceModel>;
       _attendanceStats = res['stats'] as AttendanceStatsModel;
+      _errorMessage = null;
     } catch (e) {
-      _errorMessage = e.toString();
+      if (!silent) _errorMessage = e.toString();
     } finally {
-      _isLoading = false;
+      if (!silent) _isLoading = false;
       notifyListeners();
     }
   }
@@ -47,51 +50,48 @@ class AttendanceWaitlistProvider extends ChangeNotifier {
     required String status,
     String? remarks,
   }) async {
-    _isLoading = true;
     _errorMessage = null;
-    notifyListeners();
     try {
       await _service.recordAttendance(
         consultationId: consultationId,
         status: status,
         remarks: remarks,
       );
-      await fetchAttendanceHistory();
+      await fetchAttendanceHistory(silent: true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
-      _isLoading = false;
       notifyListeners();
       return false;
     }
   }
 
   // Waiting list
-  Future<void> fetchWaitingList() async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  Future<void> fetchWaitingList({bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
     try {
       _waitingList = await _service.getWaitingList();
+      _errorMessage = null;
     } catch (e) {
-      _errorMessage = e.toString();
+      if (!silent) _errorMessage = e.toString();
     } finally {
-      _isLoading = false;
+      if (!silent) _isLoading = false;
       notifyListeners();
     }
   }
 
   Future<bool> joinWaitingList(Map<String, dynamic> data) async {
-    _isLoading = true;
     _errorMessage = null;
-    notifyListeners();
     try {
       await _service.joinWaitingList(data);
-      await fetchWaitingList();
+      await fetchWaitingList(silent: true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
-      _isLoading = false;
       notifyListeners();
       return false;
     }
@@ -100,7 +100,7 @@ class AttendanceWaitlistProvider extends ChangeNotifier {
   Future<bool> cancelWaitingList(int waitlistId) async {
     try {
       await _service.cancelWaitingList(waitlistId);
-      await fetchWaitingList();
+      await fetchWaitingList(silent: true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
@@ -112,7 +112,7 @@ class AttendanceWaitlistProvider extends ChangeNotifier {
   Future<int?> acceptOfferedSlot(int waitlistId) async {
     try {
       final consultId = await _service.acceptOfferedSlot(waitlistId);
-      await fetchWaitingList();
+      await fetchWaitingList(silent: true);
       return consultId;
     } catch (e) {
       _errorMessage = e.toString();

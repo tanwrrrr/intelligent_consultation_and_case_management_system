@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>You're Invited to UniConsult</title>
+  <style>
+    body { margin: 0; padding: 0; background: #f1f5f9; font-family: 'Segoe UI', Arial, sans-serif; }
+    .wrapper { max-width: 580px; margin: 40px auto; background: #ffffff; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
+    .header { background: linear-gradient(135deg, #1e40af 0%, #2563eb 100%); padding: 40px 40px 32px; text-align: center; }
+    .header-icon { background: rgba(255,255,255,0.15); border-radius: 50%; width: 64px; height: 64px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 18px; }
+    .header h1 { color: #fff; font-size: 22px; font-weight: 700; margin: 0 0 6px; letter-spacing: -0.3px; }
+    .header p { color: rgba(255,255,255,0.80); font-size: 14px; margin: 0; }
+    .body { padding: 36px 40px 28px; }
+    .greeting { font-size: 16px; font-weight: 600; color: #0f172a; margin: 0 0 14px; }
+    .message { font-size: 14px; color: #475569; line-height: 1.65; margin: 0 0 20px; }
+    .role-badge { display: inline-block; background: #eff6ff; border: 1px solid #bfdbfe; color: #2563eb; border-radius: 999px; font-size: 12px; font-weight: 700; padding: 3px 14px; letter-spacing: 0.5px; margin-bottom: 24px; }
+    .steps { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px 24px; margin-bottom: 28px; }
+    .steps h3 { font-size: 13px; font-weight: 700; color: #334155; margin: 0 0 14px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .step { display: flex; align-items: flex-start; margin-bottom: 10px; }
+    .step:last-child { margin-bottom: 0; }
+    .step-num { background: #2563eb; color: #fff; border-radius: 50%; width: 20px; height: 20px; min-width: 20px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; margin-right: 12px; margin-top: 1px; }
+    .step-text { font-size: 13px; color: #475569; line-height: 1.5; }
+    .cta-wrapper { text-align: center; margin: 28px 0; }
+    .cta-btn { display: inline-block; background: linear-gradient(135deg, #1e40af 0%, #2563eb 100%); color: #ffffff !important; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 36px; border-radius: 10px; letter-spacing: 0.2px; box-shadow: 0 4px 12px rgba(37,99,235,0.35); }
+    .fallback-url { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin: 20px 0 0; word-break: break-all; font-size: 12px; color: #64748b; }
+    .fallback-url a { color: #2563eb; text-decoration: none; }
+    .expiry-note { font-size: 12px; color: #94a3b8; text-align: center; margin: 16px 0 0; }
+    .divider { border: none; border-top: 1px solid #e2e8f0; margin: 24px 0; }
+    .footer { background: #f8fafc; padding: 20px 40px; text-align: center; border-top: 1px solid #e2e8f0; }
+    .footer p { font-size: 11.5px; color: #94a3b8; margin: 0; line-height: 1.6; }
+    .footer a { color: #2563eb; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <div class="header">
+      <div class="header-icon">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z" fill="white"/>
+        </svg>
+      </div>
+      <h1>You're Invited to UniConsult</h1>
+      <p>TAR UMT Intelligent Consultation &amp; Case Management System</p>
+    </div>
+
+    <div class="body">
+      <p class="greeting">Hello{% if name %}, {{ name }}{% endif %}!</p>
+
+      <p class="message">
+        An administrator has created a <strong>UniConsult</strong> account for you as a
+        <strong>{{ role | title }}</strong> on the TAR UMT consultation management platform.
+      </p>
+
+      <div style="text-align:center;">
+        <span class="role-badge">{{ role | upper }}</span>
+      </div>
+
+      <div class="steps">
+        <h3>Getting Started — 3 Simple Steps</h3>
+        <div class="step">
+          <div class="step-num">1</div>
+          <div class="step-text">Click the <strong>Set Your Password</strong> button below.</div>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-text">Create a secure password for your account (<em>{{ email }}</em>).</div>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-text">
+            {% if role | upper == 'LECTURER' %}
+            After setting your password, your account will be reviewed by an administrator before you gain full access.
+            {% else %}
+            Verify your email address when prompted, then sign in to UniConsult.
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="cta-wrapper">
+        <a href="{{ action_url }}" class="cta-btn">Set Your Password</a>
+      </div>
+
+      <p class="expiry-note">⏱ This invitation link expires in <strong>24 hours</strong>.</p>
+
+      <hr class="divider" />
+
+      <p class="message" style="font-size:13px;">
+        If the button above doesn't work, copy and paste this link into your browser:
+      </p>
+      <div class="fallback-url">
+        <a href="{{ action_url }}">{{ action_url }}</a>
+      </div>
+
+      <p class="message" style="margin-top:20px; font-size:12.5px; color:#94a3b8;">
+        If you did not expect this invitation, you can safely ignore this email. No action is required.
+      </p>
+    </div>
+
+    <div class="footer">
+      <p>
+        &copy; 2026 UniConsult &mdash; TAR UMT Consultation Management System<br/>
+        This is an automated message. Please do not reply to this email.
+      </p>
+    </div>
+  </div>
+</body>
+</html>
+

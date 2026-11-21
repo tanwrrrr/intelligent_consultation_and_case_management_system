@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'sse_connection_stub.dart';
 
+export 'sse_connection_stub.dart' show SSEConnection;
+
 class IOSSEConnection implements SSEConnection {
   http.Client? _client;
   StreamSubscription<String>? _sub;

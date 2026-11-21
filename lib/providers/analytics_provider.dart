@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import '../models/analytics_models.dart';
 import '../services/analytics_service.dart';
+import '../core/network/api_exception.dart';
 
 class AnalyticsProvider extends ChangeNotifier {
   final AnalyticsService _service;
@@ -58,7 +59,7 @@ class AnalyticsProvider extends ChangeNotifier {
       notifyListeners();
     } catch (e, stack) {
       debugPrint('[AnalyticsProvider] Admin summary error: $e\n$stack');
-      _errorMessage = 'Failed to load admin summary: $e';
+      _errorMessage = e is ApiException ? e.userFriendlyMessage : 'Unable to load dashboard data. Please try again.';
       notifyListeners();
     }
   }

@@ -1,3 +1,4 @@
+import 'dart:math' show max;
 import 'package:flutter/material.dart';
 
 class AdminDataTableCard<T> extends StatelessWidget {
@@ -12,6 +13,9 @@ class AdminDataTableCard<T> extends StatelessWidget {
   final List<T> items;
   final List<Widget> Function(T item) rowBuilder;
   final String emptyMessage;
+  final String? emptyTitle;
+  final String? emptySubtitle;
+  final Widget? emptyAction;
   final IconData emptyIcon;
 
   const AdminDataTableCard({
@@ -27,6 +31,9 @@ class AdminDataTableCard<T> extends StatelessWidget {
     required this.items,
     required this.rowBuilder,
     this.emptyMessage = 'No records found',
+    this.emptyTitle,
+    this.emptySubtitle,
+    this.emptyAction,
     this.emptyIcon = Icons.inbox_rounded,
   });
 
@@ -143,77 +150,98 @@ class AdminDataTableCard<T> extends StatelessWidget {
             )
           else if (items.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 48),
+              padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
               child: Center(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(emptyIcon, size: 42, color: const Color(0xFF94A3B8)),
-                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFF1F5F9),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(emptyIcon, size: 36, color: const Color(0xFF94A3B8)),
+                    ),
+                    const SizedBox(height: 16),
                     Text(
-                      emptyMessage,
+                      emptyTitle ?? emptyMessage,
+                      textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF64748B),
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1E293B),
                       ),
                     ),
+                    if (emptySubtitle != null) ...[
+                      const SizedBox(height: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: Text(
+                          emptySubtitle!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
+                        ),
+                      ),
+                    ],
+                    if (emptyAction != null) ...[
+                      const SizedBox(height: 18),
+                      emptyAction!,
+                    ],
                   ],
                 ),
               ),
             )
           else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 800),
-                child: DataTable(
-                  headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
-                  dataRowColor: WidgetStateProperty.resolveWith<Color>((states) {
-                    if (states.contains(WidgetState.hovered)) {
-                      return const Color(0xFFF1F5F9);
-                    }
-                    return Colors.white;
-                  }),
-                  headingTextStyle: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF475569),
-                    letterSpacing: 0.5,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: max(800, constraints.maxWidth - 2)),
+                    child: DataTable(
+                      headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
+                      dataRowMinHeight: 52,
+                      dataRowMaxHeight: 72,
+                      headingRowHeight: 48,
+                      dataRowColor: WidgetStateProperty.resolveWith<Color>((states) {
+                        if (states.contains(WidgetState.hovered)) {
+                          return const Color(0xFFF1F5F9);
+                        }
+                        return Colors.white;
+                      }),
+                      headingTextStyle: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF475569),
+                        letterSpacing: 0.5,
+                      ),
+                      dataTextStyle: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF1E293B),
+                      ),
+                      columns: columnHeaders
+                          .map((h) => DataColumn(label: Text(h.toUpperCase())))
+                          .toList(),
+                      rows: items.map((item) {
+                        final cells = rowBuilder(item);
+                        return DataRow(
+                          cells: cells.map((w) => DataCell(w)).toList(),
+                        );
+                      }).toList(),
+                    ),
                   ),
-                  dataTextStyle: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF1E293B),
-                  ),
-                  columns: columnHeaders
-                      .map((h) => DataColumn(label: Text(h.toUpperCase())))
-                      .toList(),
-                  rows: items.map((item) {
-                    final cells = rowBuilder(item);
-                    return DataRow(
-                      cells: cells.map((w) => DataCell(w)).toList(),
-                    );
-                  }).toList(),
-                ),
-              ),
+                );
+              },
             ),
 
-          // Table Footer / Count
           if (!isLoading && items.isNotEmpty) ...[
             const Divider(height: 1, color: Color(0xFFE2E8F0)),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Showing ${items.length} records',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                  ),
-                  const Text(
-                    'System-wide Database Query',
-                    style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
-                  ),
-                ],
+              child: Text(
+                '${items.length} record${items.length == 1 ? '' : 's'}',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
               ),
             ),
           ],

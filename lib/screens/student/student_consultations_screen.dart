@@ -4,10 +4,13 @@ import '../../core/constants/app_colors.dart';
 import '../../models/consultation_models.dart';
 import '../../providers/consultation_provider.dart';
 import '../../providers/feedback_provider.dart';
+import '../../widgets/cancel_consultation_dialog.dart';
+import 'recommendations_screen.dart';
 import 'submit_feedback_dialog.dart';
 
 class StudentConsultationsScreen extends StatefulWidget {
-  const StudentConsultationsScreen({super.key});
+  final int? initialConsultationId;
+  const StudentConsultationsScreen({super.key, this.initialConsultationId});
 
   @override
   State<StudentConsultationsScreen> createState() => _StudentConsultationsScreenState();
@@ -15,78 +18,30 @@ class StudentConsultationsScreen extends StatefulWidget {
 
 class _StudentConsultationsScreenState extends State<StudentConsultationsScreen> {
   String _selectedFilter = 'ALL';
+  int? _highlightedConsultationId;
 
   @override
   void initState() {
     super.initState();
+    _highlightedConsultationId = widget.initialConsultationId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadConsultations();
     });
   }
 
-  void _loadConsultations() {
+  void _loadConsultations({bool silent = false}) {
     final consultationProvider = Provider.of<ConsultationProvider>(context, listen: false);
-    consultationProvider.fetchStudentConsultations(status: _selectedFilter);
+    consultationProvider.fetchStudentConsultations(status: _selectedFilter, silent: silent);
   }
 
-  void _showCancelDialog(ConsultationModel consultation) {
-    final reasonController = TextEditingController();
-    final consultationProvider = Provider.of<ConsultationProvider>(context, listen: false);
-
-    showDialog(
+  void _showCancelDialog(ConsultationModel consultation) async {
+    final result = await showDialog<bool>(
       context: context,
-      builder: (dialogCtx) {
-        return AlertDialog(
-          title: const Text('Cancel Consultation'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Are you sure you want to cancel "${consultation.title}" with ${consultation.lecturerName}?',
-                style: const TextStyle(fontSize: 14),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: reasonController,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Reason for cancellation',
-                  hintText: 'e.g. Schedule conflict, resolved the issue earlier...',
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('Keep Booking'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
-              onPressed: () async {
-                final reason = reasonController.text.trim();
-                if (reason.isEmpty) return;
-                Navigator.pop(dialogCtx);
-                final success = await consultationProvider.cancelConsultation(
-                  consultation.id,
-                  cancellationReason: reason,
-                );
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(success ? 'Consultation cancelled' : 'Failed to cancel'),
-                      backgroundColor: success ? AppColors.success : AppColors.error,
-                    ),
-                  );
-                }
-              },
-              child: const Text('Confirm Cancel'),
-            ),
-          ],
-        );
-      },
+      builder: (_) => CancelConsultationDialog(consultation: consultation),
     );
+    if (result == true) {
+      _loadConsultations(silent: true);
+    }
   }
 
   Color _getStatusColor(String status) {
@@ -100,6 +55,7 @@ class _StudentConsultationsScreenState extends State<StudentConsultationsScreen>
       case 'REJECTED':
       case 'CANCELLED':
       case 'NO_SHOW':
+      case 'EXPIRED':
         return AppColors.error;
       default:
         return AppColors.textSecondary;
@@ -157,16 +113,45 @@ class _StudentConsultationsScreenState extends State<StudentConsultationsScreen>
                 ? const Center(child: CircularProgressIndicator())
                 : list.isEmpty
                     ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.event_busy, size: 48, color: AppColors.textMuted),
-                            const SizedBox(height: 12),
-                            Text(
-                              'No consultations found under "$_selectedFilter".',
-                              style: const TextStyle(color: AppColors.textSecondary),
-                            ),
-                          ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary.withValues(alpha: 0.08),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(Icons.event_note_rounded, size: 48, color: AppColors.primary),
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                _selectedFilter == 'ALL'
+                                    ? 'No consultations yet'
+                                    : 'No consultations found under "$_selectedFilter"',
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Book a consultation with your lecturer to get started.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                              ),
+                              const SizedBox(height: 18),
+                              ElevatedButton.icon(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(builder: (_) => const RecommendationsScreen()),
+                                  );
+                                },
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text('Book Consultation'),
+                              ),
+                            ],
+                          ),
                         ),
                       )
                     : ListView.builder(
@@ -174,10 +159,19 @@ class _StudentConsultationsScreenState extends State<StudentConsultationsScreen>
                         itemCount: list.length,
                         itemBuilder: (context, idx) {
                           final c = list[idx];
-                          final statusColor = _getStatusColor(c.status);
+                          final displayStatus = c.displayStatus;
+                          final statusColor = _getStatusColor(displayStatus);
+                          final isHighlighted = _highlightedConsultationId != null && c.id == _highlightedConsultationId;
 
                           return Card(
                             margin: const EdgeInsets.only(bottom: 14),
+                            shape: isHighlighted
+                                ? RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    side: const BorderSide(color: Color(0xFF2563EB), width: 2),
+                                  )
+                                : null,
+                            color: isHighlighted ? const Color(0xFFF0F9FF) : null,
                             child: Padding(
                               padding: const EdgeInsets.all(16),
                               child: Column(
@@ -200,7 +194,7 @@ class _StudentConsultationsScreenState extends State<StudentConsultationsScreen>
                                           borderRadius: BorderRadius.circular(8),
                                         ),
                                         child: Text(
-                                          c.status,
+                                          displayStatus,
                                           style: TextStyle(
                                             color: statusColor,
                                             fontWeight: FontWeight.bold,
@@ -325,8 +319,8 @@ class _StudentConsultationsScreenState extends State<StudentConsultationsScreen>
                                     ),
                                   ],
 
-                                  // Cancel Action (Only for PENDING / APPROVED)
-                                  if (c.status == 'PENDING' || c.status == 'APPROVED') ...[
+                                  // Cancel Action (Only when valid under lifecycle rules)
+                                  if (c.canCancel) ...[
                                     const SizedBox(height: 12),
                                     Align(
                                       alignment: Alignment.centerRight,
@@ -346,45 +340,62 @@ class _StudentConsultationsScreenState extends State<StudentConsultationsScreen>
                                   // Rate Session (Only for COMPLETED)
                                   if (c.status == 'COMPLETED') ...[
                                     const SizedBox(height: 12),
-                                    Builder(builder: (ctx) {
-                                      final feedbackProv = Provider.of<FeedbackProvider>(ctx, listen: false);
-                                      final hasFeedback = feedbackProv.consultationFeedbackCache.containsKey(c.id) &&
-                                          feedbackProv.consultationFeedbackCache[c.id] != null;
-                                      return hasFeedback
-                                          ? Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                              decoration: BoxDecoration(
-                                                color: AppColors.successLight,
-                                                borderRadius: BorderRadius.circular(8),
-                                              ),
-                                              child: const Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Icon(Icons.check_circle, size: 14, color: AppColors.success),
-                                                  SizedBox(width: 6),
-                                                  Text('Review Submitted', style: TextStyle(fontSize: 12, color: AppColors.success, fontWeight: FontWeight.bold)),
-                                                ],
-                                              ),
-                                            )
-                                          : ElevatedButton.icon(
-                                              style: ElevatedButton.styleFrom(
-                                                backgroundColor: const Color(0xFFF59E0B),
-                                                foregroundColor: Colors.white,
-                                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                              ),
-                                              onPressed: () async {
-                                                await feedbackProv.fetchConsultationFeedback(c.id);
-                                                if (context.mounted) {
+                                    Consumer<FeedbackProvider>(
+                                      builder: (ctx, feedbackProv, _) {
+                                        final isSubmitted = c.hasFeedback || feedbackProv.isFeedbackSubmitted(c.id);
+                                        return isSubmitted
+                                            ? Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFECFDF5),
+                                                  borderRadius: BorderRadius.circular(8),
+                                                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(Icons.check_circle_rounded, size: 15, color: Color(0xFF059669)),
+                                                    const SizedBox(width: 6),
+                                                    const Text(
+                                                      'Review Submitted',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: Color(0xFF059669),
+                                                        fontWeight: FontWeight.bold,
+                                                      ),
+                                                    ),
+                                                    if (c.feedbackRating != null && c.feedbackRating! > 0) ...[
+                                                      const SizedBox(width: 6),
+                                                      Text(
+                                                        '★ ${c.feedbackRating!.toStringAsFixed(1)}',
+                                                        style: const TextStyle(
+                                                          fontSize: 12,
+                                                          color: Color(0xFFD97706),
+                                                          fontWeight: FontWeight.bold,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                              )
+                                            : ElevatedButton.icon(
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor: const Color(0xFFF59E0B),
+                                                  foregroundColor: Colors.white,
+                                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                ),
+                                                onPressed: () {
                                                   showDialog(
                                                     context: context,
                                                     builder: (_) => SubmitFeedbackDialog(consultation: c),
                                                   );
-                                                }
-                                              },
-                                              icon: const Icon(Icons.star_rounded, size: 16),
-                                              label: const Text('Rate This Session', style: TextStyle(fontSize: 12)),
-                                            );
-                                    }),
+                                                },
+                                                icon: const Icon(Icons.star_rounded, size: 16),
+                                                label: const Text('Rate This Session', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                              );
+                                      },
+                                    ),
                                   ],
                                 ],
                               ),

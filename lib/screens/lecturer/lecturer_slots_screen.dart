@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/consultation_models.dart';
 import '../../providers/consultation_provider.dart';
+import '../../widgets/app_dropdown.dart';
+import '../../widgets/app_time_wheel_picker.dart';
 
 class LecturerSlotsScreen extends StatefulWidget {
   const LecturerSlotsScreen({super.key});
@@ -26,164 +28,292 @@ class _LecturerSlotsScreenState extends State<LecturerSlotsScreen> {
     TimeOfDay startTime = const TimeOfDay(hour: 10, minute: 0);
     TimeOfDay endTime = const TimeOfDay(hour: 11, minute: 0);
     String recurrence = 'NONE';
+    bool isSubmitting = false;
+    String? localError;
 
     showDialog(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(builder: (ctx, setDialogState) {
-          return AlertDialog(
-            title: const Text('Add Availability Slot'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Date selector
-                  const Text('Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 6),
-                  InkWell(
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: ctx,
-                        initialDate: selectedDate,
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime.now().add(const Duration(days: 90)),
-                      );
-                      if (picked != null) setDialogState(() => selectedDate = picked);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: AppColors.cardBorder),
-                        borderRadius: BorderRadius.circular(8),
+          return Dialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Add Availability Slot',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: AppColors.textPrimary),
                       ),
-                      child: Row(
+                      const SizedBox(height: 16),
+                      if (localError != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: AppColors.errorLight,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.error_outline, color: AppColors.error, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  localError!,
+                                  style: const TextStyle(color: AppColors.error, fontSize: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+
+                      // Date selector
+                      const Text('Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      InkWell(
+                        onTap: isSubmitting
+                            ? null
+                            : () async {
+                                final now = DateTime.now();
+                                final today = DateTime(now.year, now.month, now.day);
+                                final picked = await showDatePicker(
+                                  context: ctx,
+                                  initialDate: selectedDate.isBefore(today) ? today : selectedDate,
+                                  firstDate: today,
+                                  lastDate: today.add(const Duration(days: 90)),
+                                );
+                                if (picked != null) {
+                                  setDialogState(() {
+                                    selectedDate = picked;
+                                    localError = null;
+                                  });
+                                }
+                              },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: AppColors.cardBorder),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.calendar_today, size: 18, color: AppColors.primary),
+                              const SizedBox(width: 8),
+                              Text(DateFormat('EEEE, d MMM yyyy').format(selectedDate)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Time range selectors
+                      Row(
                         children: [
-                          const Icon(Icons.calendar_today, size: 18, color: AppColors.primary),
-                          const SizedBox(width: 8),
-                          Text(DateFormat('EEEE, d MMM yyyy').format(selectedDate)),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Start Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                const SizedBox(height: 6),
+                                InkWell(
+                                  onTap: isSubmitting
+                                      ? null
+                                      : () async {
+                                          final t = await showAppTimeWheelPicker(
+                                            context: ctx,
+                                            initialTime: startTime,
+                                            title: 'Start Time',
+                                            minuteInterval: 5,
+                                          );
+                                          if (t != null) {
+                                            setDialogState(() {
+                                              startTime = t;
+                                              localError = null;
+                                            });
+                                          }
+                                        },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(color: AppColors.cardBorder),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.access_time, size: 18, color: AppColors.primary),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '${startTime.hour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}',
+                                          style: const TextStyle(fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('End Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                const SizedBox(height: 6),
+                                InkWell(
+                                  onTap: isSubmitting
+                                      ? null
+                                      : () async {
+                                          final t = await showAppTimeWheelPicker(
+                                            context: ctx,
+                                            initialTime: endTime,
+                                            title: 'End Time',
+                                            minuteInterval: 5,
+                                          );
+                                          if (t != null) {
+                                            setDialogState(() {
+                                              endTime = t;
+                                              localError = null;
+                                            });
+                                          }
+                                        },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(color: AppColors.cardBorder),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.access_time, size: 18, color: AppColors.primary),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '${endTime.hour.toString().padLeft(2, '0')}:${endTime.minute.toString().padLeft(2, '0')}',
+                                          style: const TextStyle(fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                  // Time range selectors
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Start Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                            const SizedBox(height: 6),
-                            InkWell(
-                              onTap: () async {
-                                final t = await showTimePicker(context: ctx, initialTime: startTime);
-                                if (t != null) setDialogState(() => startTime = t);
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                decoration: BoxDecoration(
-                                  border: Border.all(color: AppColors.cardBorder),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.access_time, size: 18, color: AppColors.primary),
-                                    const SizedBox(width: 8),
-                                    Text(startTime.format(ctx)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                      // Recurrence
+                      const Text('Recurrence', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      AppDropdown<String>(
+                        value: recurrence,
+                        items: const [
+                          AppDropdownItem(value: 'NONE', label: 'One-time slot'),
+                          AppDropdownItem(value: 'WEEKLY', label: 'Repeat weekly'),
+                        ],
+                        onChanged: (val) => setDialogState(() => recurrence = val),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('End Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                            const SizedBox(height: 6),
-                            InkWell(
-                              onTap: () async {
-                                final t = await showTimePicker(context: ctx, initialTime: endTime);
-                                if (t != null) setDialogState(() => endTime = t);
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                decoration: BoxDecoration(
-                                  border: Border.all(color: AppColors.cardBorder),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.access_time, size: 18, color: AppColors.primary),
-                                    const SizedBox(width: 8),
-                                    Text(endTime.format(ctx)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                      const SizedBox(height: 22),
+
+                      // Actions row
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+                            child: const Text('Cancel'),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
+                                    final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
+                                    final startMinutes = startTime.hour * 60 + startTime.minute;
+                                    final endMinutes = endTime.hour * 60 + endTime.minute;
+
+                                    if (endMinutes <= startMinutes) {
+                                      setDialogState(() {
+                                        localError = 'End time must be strictly after start time.';
+                                      });
+                                      return;
+                                    }
+
+                                    final provider = Provider.of<ConsultationProvider>(context, listen: false);
+
+                                    // Client-side overlap pre-check
+                                    for (final s in provider.mySlots) {
+                                      final sameDate = s.slotDate == dateStr;
+                                      final sameDayOfWeek = selectedDate.weekday == DateTime.tryParse(s.slotDate)?.weekday;
+                                      final relevant = sameDate || (s.recurrenceType == 'WEEKLY' && sameDayOfWeek) || (recurrence == 'WEEKLY' && sameDayOfWeek);
+
+                                      if (relevant) {
+                                        final sStart = s.startMinutes;
+                                        final sEnd = s.endMinutes;
+                                        if (startMinutes < sEnd && endMinutes > sStart) {
+                                          setDialogState(() {
+                                            localError = 'Overlaps with existing slot (${s.formattedTimeRange}) on this day.';
+                                          });
+                                          return;
+                                        }
+                                      }
+                                    }
+
+                                    setDialogState(() {
+                                      isSubmitting = true;
+                                      localError = null;
+                                    });
+
+                                    final startStr = '${startTime.hour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}:00';
+                                    final endStr = '${endTime.hour.toString().padLeft(2, '0')}:${endTime.minute.toString().padLeft(2, '0')}:00';
+
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    final ok = await provider.createSlot(
+                                      slotDate: dateStr,
+                                      startTime: startStr,
+                                      endTime: endStr,
+                                      recurrenceType: recurrence,
+                                    );
+
+                                    if (!mounted || !ctx.mounted) return;
+
+                                    if (ok) {
+                                      Navigator.pop(ctx);
+                                      messenger.showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Availability slot added successfully!'),
+                                          backgroundColor: AppColors.success,
+                                        ),
+                                      );
+                                    } else {
+                                      setDialogState(() {
+                                        isSubmitting = false;
+                                        localError = provider.errorMessage ?? 'Failed to add slot.';
+                                      });
+                                    }
+                                  },
+                            icon: isSubmitting
+                                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                : const Icon(Icons.add, size: 18),
+                            label: Text(isSubmitting ? 'Adding...' : 'Add Slot'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-
-                  // Recurrence
-                  const Text('Recurrence', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<String>(
-                    initialValue: recurrence,
-                    decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
-                    items: const [
-                      DropdownMenuItem(value: 'NONE', child: Text('One-time slot')),
-                      DropdownMenuItem(value: 'WEEKLY', child: Text('Repeat weekly')),
-                    ],
-                    onChanged: (val) => setDialogState(() => recurrence = val ?? 'NONE'),
-                  ),
-                ],
+                ),
               ),
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: () async {
-                  final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
-                  final startStr = '${startTime.hour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}:00';
-                  final endStr = '${endTime.hour.toString().padLeft(2, '0')}:${endTime.minute.toString().padLeft(2, '0')}:00';
-
-                  if (endTime.hour < startTime.hour || (endTime.hour == startTime.hour && endTime.minute <= startTime.minute)) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('End time must be after start time'), backgroundColor: AppColors.error),
-                    );
-                    return;
-                  }
-
-                  Navigator.pop(ctx);
-                  final provider = Provider.of<ConsultationProvider>(context, listen: false);
-                  final ok = await provider.createSlot(
-                    slotDate: dateStr,
-                    startTime: startStr,
-                    endTime: endStr,
-                    recurrenceType: recurrence,
-                  );
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(ok ? 'Slot added successfully' : (provider.errorMessage ?? 'Failed to add slot')),
-                        backgroundColor: ok ? AppColors.success : AppColors.error,
-                      ),
-                    );
-                  }
-                },
-                child: const Text('Add Slot'),
-              ),
-            ],
           );
         });
       },
@@ -233,7 +363,16 @@ class _LecturerSlotsScreenState extends State<LecturerSlotsScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<ConsultationProvider>(context);
-    final slots = provider.mySlots;
+    final now = DateTime.now();
+    final todayStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final currentTimeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:00';
+    final slots = provider.mySlots.where((s) {
+      if (s.slotDate.compareTo(todayStr) > 0) return true;
+      if (s.slotDate == todayStr) {
+        return s.endTime.compareTo(currentTimeStr) > 0;
+      }
+      return false;
+    }).toList();
     final grouped = _groupByDate(slots);
     final sortedDates = grouped.keys.toList()..sort();
 
@@ -241,7 +380,6 @@ class _LecturerSlotsScreenState extends State<LecturerSlotsScreen> {
       appBar: AppBar(
         title: const Text('My Availability Slots'),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: () => provider.fetchMySlots()),
           IconButton(icon: const Icon(Icons.add_alarm), onPressed: _showAddSlotDialog),
         ],
       ),

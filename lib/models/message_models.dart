@@ -129,6 +129,9 @@ class ConversationModel {
   final int unreadCount;
   final int? consultationId;
   final int? caseId;
+  final String? caseTitle;
+  final String? caseStatus;
+  final String? consultationTitle;
 
   ConversationModel({
     required this.otherUserId,
@@ -142,6 +145,9 @@ class ConversationModel {
     this.unreadCount = 0,
     this.consultationId,
     this.caseId,
+    this.caseTitle,
+    this.caseStatus,
+    this.consultationTitle,
   });
 
   factory ConversationModel.fromJson(Map<String, dynamic> json) {
@@ -165,13 +171,21 @@ class ConversationModel {
       caseId: json['case_id'] is int
           ? json['case_id']
           : int.tryParse(json['case_id']?.toString() ?? ''),
+      caseTitle: json['case_title'],
+      caseStatus: json['case_status'],
+      consultationTitle: json['consultation_title'],
     );
   }
 
   String get displayName {
-    if (otherUserTitle != null && otherUserTitle!.isNotEmpty) {
-      return '$otherUserTitle $otherUserName';
+    final title = otherUserTitle?.trim();
+    final name = otherUserName.trim();
+    if (title != null && title.isNotEmpty) {
+      if (name.toLowerCase().startsWith(title.toLowerCase())) {
+        return name;
+      }
+      return '$title $name';
     }
-    return otherUserName;
+    return name;
   }
 }

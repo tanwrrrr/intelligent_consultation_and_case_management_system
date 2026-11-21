@@ -122,29 +122,41 @@ class LecturerRecommendationModel {
 
 class RecommendationRequestModel {
   final int? categoryId;
+  final int? topicId;
+  final String? facultyCode;
   final String? description;
   final String? preferredDate;
   final String? preferredTimeStart;
   final String? preferredTimeEnd;
   final String? mode;
 
+  /// MySQL user id of the requesting student — enables academic interest personalisation
+  /// on the backend recommendation engine. Optional; backend works without it.
+  final int? studentUserId;
+
   RecommendationRequestModel({
     this.categoryId,
+    this.topicId,
+    this.facultyCode,
     this.description,
     this.preferredDate,
     this.preferredTimeStart,
     this.preferredTimeEnd,
     this.mode,
+    this.studentUserId,
   });
 
   Map<String, dynamic> toJson() {
     final map = <String, dynamic>{};
     if (categoryId != null) map['category_id'] = categoryId;
+    if (topicId != null) map['topic_id'] = topicId;
+    if (facultyCode != null && facultyCode!.isNotEmpty && facultyCode != 'ALL') map['faculty_code'] = facultyCode;
     if (description != null && description!.isNotEmpty) map['description'] = description;
     if (preferredDate != null && preferredDate!.isNotEmpty) map['preferred_date'] = preferredDate;
     if (preferredTimeStart != null && preferredTimeStart!.isNotEmpty) map['preferred_time_start'] = preferredTimeStart;
     if (preferredTimeEnd != null && preferredTimeEnd!.isNotEmpty) map['preferred_time_end'] = preferredTimeEnd;
     if (mode != null && mode!.isNotEmpty && mode != 'ANY') map['mode'] = mode;
+    if (studentUserId != null) map['student_user_id'] = studentUserId;
     return map;
   }
 }

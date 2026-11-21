@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/consultation_provider.dart';
 import '../../providers/case_provider.dart';
+import '../../providers/profile_provider.dart';
 import 'lecturer_profile_screen.dart';
 import 'lecturer_consultations_screen.dart';
 import 'lecturer_slots_screen.dart';
@@ -39,10 +41,18 @@ class _LecturerHomeScreenState extends State<LecturerHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
+    final profileProvider = Provider.of<ProfileProvider>(context);
     final user = authProvider.currentUser;
 
+    // Use the lecturer profile title + name when available, fall back to user model
+    final lecturerProfile = profileProvider.lecturerProfile;
+    final displayName = NameFormatter.formatShortLecturerName(
+      title: lecturerProfile?.title,
+      fullName: lecturerProfile?.fullName ?? user?.fullName ?? 'Lecturer',
+    );
+
     final List<Widget> pages = [
-      _buildLecturerDashboard(context, user?.fullName ?? 'Lecturer'),
+      _buildLecturerDashboard(context, displayName),
       const LecturerConsultationsScreen(),
       const LecturerSlotsScreen(),
       const LecturerCasesScreen(),
@@ -50,7 +60,7 @@ class _LecturerHomeScreenState extends State<LecturerHomeScreen> {
     ];
 
     return Scaffold(
-      body: pages[_currentIndex],
+      body: IndexedStack(index: _currentIndex, children: pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
@@ -85,7 +95,7 @@ class _LecturerHomeScreenState extends State<LecturerHomeScreen> {
     );
   }
 
-  Widget _buildLecturerDashboard(BuildContext context, String lecturerName) {
+  Widget _buildLecturerDashboard(BuildContext context, String displayName) {
     final consultationProvider = Provider.of<ConsultationProvider>(context);
     final caseProvider = Provider.of<CaseProvider>(context);
 
@@ -102,7 +112,14 @@ class _LecturerHomeScreenState extends State<LecturerHomeScreen> {
           children: [
             const Icon(Icons.psychology, color: AppColors.roleLecturer),
             const SizedBox(width: 8),
-            Text('Welcome, $lecturerName'),
+            Expanded(
+              child: Text(
+                'Welcome, $displayName',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+            ),
           ],
         ),
         actions: [
@@ -283,6 +300,7 @@ class _LecturerHomeScreenState extends State<LecturerHomeScreen> {
                 onTap: () => setState(() => _currentIndex = 4),
               ),
             ),
+            const SizedBox(height: 10),
             Card(
               child: ListTile(
                 leading: CircleAvatar(

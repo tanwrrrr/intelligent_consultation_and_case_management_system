@@ -2,18 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/consultation_models.dart';
+import '../../models/profile_models.dart';
 import '../../providers/attendance_waitlist_provider.dart';
 import '../../providers/profile_provider.dart';
+import '../../widgets/app_dropdown.dart';
+import '../../widgets/app_time_wheel_picker.dart';
 
 class JoinWaitlistDialog extends StatefulWidget {
   final LecturerDiscoveryModel lecturer;
   final DateTime? initialDate;
+  final int? initialCategoryId;
 
   const JoinWaitlistDialog({
     super.key,
     required this.lecturer,
     this.initialDate,
+    this.initialCategoryId,
   });
 
   @override
@@ -29,17 +35,42 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
   TimeOfDay _endTime = const TimeOfDay(hour: 11, minute: 0);
   int? _selectedCategoryId;
 
+  List<CategoryModel> _getRelevantCategories(List<CategoryModel> allCategories) {
+    if (allCategories.isEmpty) return [];
+    final lecCatIds = widget.lecturer.expertise.map((e) => e.categoryId).where((id) => id > 0).toSet();
+    final lecFacultyCodes = <String>{};
+    for (final cat in allCategories) {
+      if (lecCatIds.contains(cat.id) &&
+          cat.facultyCode != null &&
+          cat.facultyCode!.isNotEmpty &&
+          cat.facultyCode!.toUpperCase() != 'GENERAL') {
+        lecFacultyCodes.add(cat.facultyCode!.toUpperCase());
+      }
+    }
+    if (lecCatIds.isEmpty && lecFacultyCodes.isEmpty) return allCategories;
+    final filtered = allCategories.where((cat) {
+      final fc = (cat.facultyCode ?? '').toUpperCase();
+      return lecCatIds.contains(cat.id) || lecFacultyCodes.contains(fc) || fc == 'GENERAL';
+    }).toList();
+    return filtered.isNotEmpty ? filtered : allCategories;
+  }
+
   @override
   void initState() {
     super.initState();
     _selectedDate = widget.initialDate ?? DateTime.now().add(const Duration(days: 1));
+    _selectedCategoryId = widget.initialCategoryId;
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final profileProvider = Provider.of<ProfileProvider>(context, listen: false);
-      profileProvider.fetchCategories();
-      if (profileProvider.categories.isNotEmpty) {
+      if (profileProvider.categories.isEmpty) {
+        await profileProvider.fetchCategories();
+      }
+      if (!mounted) return;
+      final relevant = _getRelevantCategories(profileProvider.categories);
+      if (_selectedCategoryId == null && relevant.isNotEmpty) {
         setState(() {
-          _selectedCategoryId = profileProvider.categories.first.id;
+          _selectedCategoryId = relevant.first.id;
         });
       }
     });
@@ -62,6 +93,15 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
     if (_selectedDate == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select a preferred date'), backgroundColor: AppColors.warning),
+      );
+      return;
+    }
+
+    final startMinutes = _startTime.hour * 60 + _startTime.minute;
+    final endMinutes = _endTime.hour * 60 + _endTime.minute;
+    if (endMinutes <= startMinutes) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('End time must be strictly after start time'), backgroundColor: AppColors.warning),
       );
       return;
     }
@@ -100,7 +140,7 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
   Widget build(BuildContext context) {
     final provider = Provider.of<AttendanceWaitlistProvider>(context);
     final profileProvider = Provider.of<ProfileProvider>(context);
-    final categories = profileProvider.categories;
+    final categories = _getRelevantCategories(profileProvider.categories);
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -130,7 +170,7 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text('Join Waiting List Queue', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                          Text('Get notified when a slot opens with ${widget.lecturer.title} ${widget.lecturer.fullName}',
+                          Text('Get notified when a slot opens with ${NameFormatter.formatLecturerName(title: widget.lecturer.title, fullName: widget.lecturer.fullName)}',
                               style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
                         ],
                       ),
@@ -188,11 +228,19 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
                           const SizedBox(height: 4),
                           OutlinedButton.icon(
                             onPressed: () async {
-                              final picked = await showTimePicker(context: context, initialTime: _startTime);
+                              final picked = await showAppTimeWheelPicker(
+                                context: context,
+                                initialTime: _startTime,
+                                title: 'From Time',
+                                minuteInterval: 5,
+                              );
                               if (picked != null) setState(() => _startTime = picked);
                             },
                             icon: const Icon(Icons.schedule, size: 16),
-                            label: Text(_startTime.format(context), style: const TextStyle(fontSize: 12)),
+                            label: Text(
+                              '${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
                           ),
                         ],
                       ),
@@ -206,11 +254,19 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
                           const SizedBox(height: 4),
                           OutlinedButton.icon(
                             onPressed: () async {
-                              final picked = await showTimePicker(context: context, initialTime: _endTime);
+                              final picked = await showAppTimeWheelPicker(
+                                context: context,
+                                initialTime: _endTime,
+                                title: 'To Time',
+                                minuteInterval: 5,
+                              );
                               if (picked != null) setState(() => _endTime = picked);
                             },
                             icon: const Icon(Icons.schedule, size: 16),
-                            label: Text(_endTime.format(context), style: const TextStyle(fontSize: 12)),
+                            label: Text(
+                              '${_endTime.hour.toString().padLeft(2, '0')}:${_endTime.minute.toString().padLeft(2, '0')}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
                           ),
                         ],
                       ),
@@ -222,17 +278,17 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
                 // Category
                 const Text('Category / Topic:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                 const SizedBox(height: 6),
-                DropdownButtonFormField<int>(
+                AppDropdownFormField<int>(
                   initialValue: _selectedCategoryId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                  hintText: 'Select Consultation Category',
                   items: categories.map((c) {
-                    return DropdownMenuItem<int>(
+                    return AppDropdownItem<int>(
                       value: c.id,
-                      child: Text(c.name, overflow: TextOverflow.ellipsis),
+                      label: c.name,
                     );
                   }).toList(),
-                  onChanged: (val) => setState(() => _selectedCategoryId = val),
+                  onSelectionChanged: (val) => setState(() => _selectedCategoryId = val),
+                  validator: (v) => v == null ? 'Please select a category' : null,
                 ),
                 const SizedBox(height: 14),
 

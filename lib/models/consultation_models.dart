@@ -38,6 +38,20 @@ class ConsultationSlotModel {
     final end = endTime.length >= 5 ? endTime.substring(0, 5) : endTime;
     return '$start - $end';
   }
+
+  int get startMinutes {
+    final parts = startTime.split(':');
+    final h = parts.isNotEmpty ? int.tryParse(parts[0]) ?? 0 : 0;
+    final m = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+    return h * 60 + m;
+  }
+
+  int get endMinutes {
+    final parts = endTime.split(':');
+    final h = parts.isNotEmpty ? int.tryParse(parts[0]) ?? 0 : 0;
+    final m = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+    return h * 60 + m;
+  }
 }
 
 class ConsultationModel {
@@ -59,6 +73,7 @@ class ConsultationModel {
   final String? officeLocation;
 
   // Student info (for lecturer view)
+  final int? studentUserId;
   final String? studentName;
   final String? studentIdNumber;
   final String? program;
@@ -66,6 +81,16 @@ class ConsultationModel {
   // Category
   final String? categoryName;
   final String? createdAt;
+
+  // Feedback status
+  final bool hasFeedback;
+  final double? feedbackRating;
+  final String? feedbackComments;
+
+  // Backend lifecycle flags
+  final bool? canCancelBackend;
+  final String? derivedStatusBackend;
+  final String? cancellationBlockedReasonBackend;
 
   ConsultationModel({
     required this.id,
@@ -82,11 +107,18 @@ class ConsultationModel {
     this.lecturerName,
     this.lecturerTitle,
     this.officeLocation,
+    this.studentUserId,
     this.studentName,
     this.studentIdNumber,
     this.program,
     this.categoryName,
     this.createdAt,
+    this.hasFeedback = false,
+    this.feedbackRating,
+    this.feedbackComments,
+    this.canCancelBackend,
+    this.derivedStatusBackend,
+    this.cancellationBlockedReasonBackend,
   });
 
   factory ConsultationModel.fromJson(Map<String, dynamic> json) {
@@ -105,11 +137,80 @@ class ConsultationModel {
       lecturerName: json['lecturer_name'],
       lecturerTitle: json['lecturer_title'],
       officeLocation: json['office_location'],
+      studentUserId: json['student_user_id'] is int
+          ? json['student_user_id']
+          : int.tryParse(json['student_user_id']?.toString() ?? ''),
       studentName: json['student_name'],
       studentIdNumber: json['student_id_number'],
       program: json['program'],
       categoryName: json['category_name'],
       createdAt: json['created_at']?.toString(),
+      hasFeedback: json['has_feedback'] == true ||
+          json['has_feedback'] == 1 ||
+          json['feedback_id'] != null,
+      feedbackRating: json['feedback_rating'] != null
+          ? (json['feedback_rating'] as num).toDouble()
+          : null,
+      feedbackComments: json['feedback_comments']?.toString(),
+      canCancelBackend: json['can_cancel'] as bool?,
+      derivedStatusBackend: json['derived_status']?.toString(),
+      cancellationBlockedReasonBackend: json['cancellation_blocked_reason']?.toString(),
+    );
+  }
+
+  ConsultationModel copyWith({
+    int? id,
+    String? title,
+    String? description,
+    String? consultationDate,
+    String? startTime,
+    String? endTime,
+    String? status,
+    String? mode,
+    String? meetingLinkOrVenue,
+    String? rejectionReason,
+    String? cancellationReason,
+    String? lecturerName,
+    String? lecturerTitle,
+    String? officeLocation,
+    String? studentName,
+    String? studentIdNumber,
+    String? program,
+    String? categoryName,
+    String? createdAt,
+    bool? hasFeedback,
+    double? feedbackRating,
+    String? feedbackComments,
+    bool? canCancelBackend,
+    String? derivedStatusBackend,
+    String? cancellationBlockedReasonBackend,
+  }) {
+    return ConsultationModel(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      consultationDate: consultationDate ?? this.consultationDate,
+      startTime: startTime ?? this.startTime,
+      endTime: endTime ?? this.endTime,
+      status: status ?? this.status,
+      mode: mode ?? this.mode,
+      meetingLinkOrVenue: meetingLinkOrVenue ?? this.meetingLinkOrVenue,
+      rejectionReason: rejectionReason ?? this.rejectionReason,
+      cancellationReason: cancellationReason ?? this.cancellationReason,
+      lecturerName: lecturerName ?? this.lecturerName,
+      lecturerTitle: lecturerTitle ?? this.lecturerTitle,
+      officeLocation: officeLocation ?? this.officeLocation,
+      studentName: studentName ?? this.studentName,
+      studentIdNumber: studentIdNumber ?? this.studentIdNumber,
+      program: program ?? this.program,
+      categoryName: categoryName ?? this.categoryName,
+      createdAt: createdAt ?? this.createdAt,
+      hasFeedback: hasFeedback ?? this.hasFeedback,
+      feedbackRating: feedbackRating ?? this.feedbackRating,
+      feedbackComments: feedbackComments ?? this.feedbackComments,
+      canCancelBackend: canCancelBackend ?? this.canCancelBackend,
+      derivedStatusBackend: derivedStatusBackend ?? this.derivedStatusBackend,
+      cancellationBlockedReasonBackend: cancellationBlockedReasonBackend ?? this.cancellationBlockedReasonBackend,
     );
   }
 
@@ -117,6 +218,71 @@ class ConsultationModel {
     final start = startTime.length >= 5 ? startTime.substring(0, 5) : startTime;
     final end = endTime.length >= 5 ? endTime.substring(0, 5) : endTime;
     return '$start - $end';
+  }
+
+  int get startMinutes {
+    final parts = startTime.split(':');
+    final h = parts.isNotEmpty ? int.tryParse(parts[0]) ?? 0 : 0;
+    final m = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+    return h * 60 + m;
+  }
+
+  int get endMinutes {
+    final parts = endTime.split(':');
+    final h = parts.isNotEmpty ? int.tryParse(parts[0]) ?? 0 : 0;
+    final m = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+    return h * 60 + m;
+  }
+
+  DateTime? get scheduledStartDateTime {
+    try {
+      final dateClean = consultationDate.split('T')[0];
+      final timeParts = startTime.split(':');
+      if (timeParts.isEmpty) return null;
+      final h = int.tryParse(timeParts[0]) ?? 0;
+      final m = timeParts.length > 1 ? int.tryParse(timeParts[1]) ?? 0 : 0;
+      final d = DateTime.parse(dateClean);
+      // Store wall-clock Malaysia Time (MYT) in UTC container to match nowMYT without 8h timezone offset error
+      return DateTime.utc(d.year, d.month, d.day, h, m);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Current wall-clock time in Asia/Kuala_Lumpur (UTC+8) stored in UTC container
+  DateTime get nowMYT => DateTime.now().toUtc().add(const Duration(hours: 8));
+
+  bool get isPastSession {
+    final dt = scheduledStartDateTime;
+    if (dt == null) return false;
+    return nowMYT.isAfter(dt);
+  }
+
+  bool get isCancellationCutoffPassed {
+    if (status == 'PENDING') return false;
+    final dt = scheduledStartDateTime;
+    if (dt == null) return false;
+    final diffMinutes = dt.difference(nowMYT).inMinutes;
+    return diffMinutes < 120; // within 2 hours for APPROVED bookings
+  }
+
+  bool get canCancel {
+    if (canCancelBackend != null) return canCancelBackend!;
+    if (status != 'PENDING' && status != 'APPROVED') return false;
+    if (isPastSession) return false;
+    if (isCancellationCutoffPassed) return false;
+    return true;
+  }
+
+  String get displayStatus {
+    if (derivedStatusBackend != null && derivedStatusBackend!.isNotEmpty) {
+      // Map verbose derived statuses back to clean display labels
+      if (derivedStatusBackend == 'Awaiting Session Confirmation') {
+        return 'APPROVED';
+      }
+      return derivedStatusBackend!;
+    }
+    return status;
   }
 }
 

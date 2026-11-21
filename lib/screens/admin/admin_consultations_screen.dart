@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/admin_provider.dart';
-import 'components/admin_data_table.dart';
+import '../../core/utils/name_formatter.dart';
+import 'components/admin_compact_table.dart';
+import 'components/admin_consultation_detail_modal.dart';
 import 'components/admin_status_badge.dart';
 
 class AdminConsultationsScreen extends StatefulWidget {
@@ -14,13 +17,20 @@ class AdminConsultationsScreen extends StatefulWidget {
 class _AdminConsultationsScreenState extends State<AdminConsultationsScreen> {
   String _selectedStatus = 'ALL';
   String _selectedMode = 'ALL';
+  String _sortColumn = 'Date & Time';
+  bool _sortAscending = false;
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadConsultations();
+      final adminProv = Provider.of<AdminProvider>(context, listen: false);
+      // Guard: skip if already loading or data is already present (e.g. SSE pre-loaded it)
+      if (!adminProv.isLoadingConsultations && adminProv.consultations.isEmpty) {
+        _loadConsultations();
+      }
     });
   }
 
@@ -33,112 +43,34 @@ class _AdminConsultationsScreenState extends State<AdminConsultationsScreen> {
     );
   }
 
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), _loadConsultations);
+  }
+
+  void _clearFilters() {
+    setState(() {
+      _searchController.clear();
+      _selectedStatus = 'ALL';
+      _selectedMode = 'ALL';
+    });
+    _loadConsultations();
+  }
+
+  bool get _isFiltered =>
+      _searchController.text.trim().isNotEmpty ||
+      _selectedStatus != 'ALL' ||
+      _selectedMode != 'ALL';
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
   void _showConsultationDetails(Map<String, dynamic> c) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEFF6FF),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.event_note_rounded, color: Color(0xFF2563EB)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Consultation #${c['id']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                  Text(c['title'] ?? 'General Consultation', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                ],
-              ),
-            ),
-          ],
-        ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildDetailRow('Student', '${c['student_name']} (${c['student_id_number'] ?? 'N/A'})'),
-              _buildDetailRow('Program', '${c['program'] ?? 'N/A'} • ${c['faculty'] ?? ''}'),
-              const Divider(height: 16),
-              _buildDetailRow('Lecturer', '${c['lecturer_name']} (${c['lecturer_title'] ?? 'Dr.'})'),
-              _buildDetailRow('Department', c['department'] ?? 'Computer Science'),
-              const Divider(height: 16),
-              _buildDetailRow('Date & Time', '${c['consultation_date']} at ${c['start_time']} - ${c['end_time']}'),
-              _buildDetailRow('Category', c['category_name'] ?? 'General Academic'),
-              _buildDetailRow('Mode', '${c['mode']} (${c['meeting_link_or_venue'] ?? 'TBD'})'),
-              _buildDetailRow('Booking Status', c['status'] ?? 'PENDING'),
-              _buildDetailRow('Attendance', c['attendance_status'] ?? 'Not Recorded Yet'),
-              if (c['description'] != null) ...[
-                const SizedBox(height: 10),
-                const Text('Student Notes / Topic Description:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
-                const SizedBox(height: 4),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Text(c['description'], style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155))),
-                ),
-              ],
-              if (c['rejection_reason'] != null) ...[
-                const SizedBox(height: 8),
-                Text('Rejection Reason: ${c['rejection_reason']}', style: const TextStyle(fontSize: 12, color: Color(0xFFEF4444))),
-              ],
-              if (c['cancellation_reason'] != null) ...[
-                const SizedBox(height: 8),
-                Text('Cancellation Reason: ${c['cancellation_reason']}', style: const TextStyle(fontSize: 12, color: Color(0xFFEF4444))),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2563EB),
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDetailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
-          ),
-          Expanded(
-            child: Text(value, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
-          ),
-        ],
-      ),
-    );
+    AdminConsultationDetailModal.show(context, c);
   }
 
   @override
@@ -148,106 +80,134 @@ class _AdminConsultationsScreenState extends State<AdminConsultationsScreen> {
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-      child: AdminDataTableCard<Map<String, dynamic>>(
-        title: 'Consultation Management & Live Monitoring',
+      child: AdminCompactTable<Map<String, dynamic>>(
+        title: 'Consultation Management',
         subtitle: 'Cross-faculty consultation bookings, schedules, attendance, and status records',
-        isLoading: adminProv.isLoading,
-        errorMessage: adminProv.errorMessage,
+        icon: Icons.event_note_rounded,
+        isLoading: adminProv.isLoadingConsultations,
+        errorMessage: adminProv.consultationsError,
         onRefresh: _loadConsultations,
-        filterWidgets: [
-          // Search Input
-          SizedBox(
-            width: 240,
-            height: 40,
-            child: TextField(
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Search student, lecturer, topic...',
-                hintStyle: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
-                prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF64748B)),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 10),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-              ),
-              onSubmitted: (_) => _loadConsultations(),
-            ),
+        searchController: _searchController,
+        searchHint: 'Search student, lecturer, topic...',
+        onSearchChanged: _onSearchChanged,
+        emptyTitle: _isFiltered ? 'No records found' : 'No consultations scheduled',
+        emptySubtitle: _isFiltered
+            ? 'No consultation appointments match your search or filters.'
+            : 'Consultation appointments booked by students will appear here.',
+        emptyIcon: Icons.event_busy_rounded,
+        emptyAction: _isFiltered
+            ? OutlinedButton.icon(
+                onPressed: _clearFilters,
+                icon: const Icon(Icons.clear_all_rounded, size: 16),
+                label: const Text('Clear Filters'),
+              )
+            : null,
+        filterDropdowns: [
+          AdminTableDropdownFilter(
+            label: 'Status',
+            icon: Icons.fiber_manual_record_rounded,
+            value: _selectedStatus,
+            items: const [
+              DropdownMenuItem(value: 'ALL', child: Text('Status: All')),
+              DropdownMenuItem(value: 'PENDING', child: Text('Status: Pending')),
+              DropdownMenuItem(value: 'APPROVED', child: Text('Status: Approved')),
+              DropdownMenuItem(value: 'COMPLETED', child: Text('Status: Completed')),
+              DropdownMenuItem(value: 'REJECTED', child: Text('Status: Rejected')),
+              DropdownMenuItem(value: 'CANCELLED', child: Text('Status: Cancelled')),
+            ],
+            onChanged: (val) {
+              setState(() => _selectedStatus = val ?? 'ALL');
+              _loadConsultations();
+            },
           ),
-
-          // Status Filter
-          Container(
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _selectedStatus,
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All Statuses', style: TextStyle(fontSize: 13))),
-                  DropdownMenuItem(value: 'PENDING', child: Text('Pending', style: TextStyle(fontSize: 13))),
-                  DropdownMenuItem(value: 'APPROVED', child: Text('Approved', style: TextStyle(fontSize: 13))),
-                  DropdownMenuItem(value: 'COMPLETED', child: Text('Completed', style: TextStyle(fontSize: 13))),
-                  DropdownMenuItem(value: 'REJECTED', child: Text('Rejected', style: TextStyle(fontSize: 13))),
-                  DropdownMenuItem(value: 'CANCELLED', child: Text('Cancelled', style: TextStyle(fontSize: 13))),
-                ],
-                onChanged: (val) {
-                  setState(() => _selectedStatus = val ?? 'ALL');
-                  _loadConsultations();
-                },
-              ),
-            ),
-          ),
-
-          // Mode Filter
-          Container(
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _selectedMode,
-                items: const [
-                  DropdownMenuItem(value: 'ALL', child: Text('All Modes', style: TextStyle(fontSize: 13))),
-                  DropdownMenuItem(value: 'PHYSICAL', child: Text('Physical (In-Person)', style: TextStyle(fontSize: 13))),
-                  DropdownMenuItem(value: 'ONLINE', child: Text('Online (Video Call)', style: TextStyle(fontSize: 13))),
-                ],
-                onChanged: (val) {
-                  setState(() => _selectedMode = val ?? 'ALL');
-                  _loadConsultations();
-                },
-              ),
-            ),
+          const SizedBox(width: 8),
+          AdminTableDropdownFilter(
+            label: 'Mode',
+            icon: Icons.videocam_outlined,
+            value: _selectedMode,
+            items: const [
+              DropdownMenuItem(value: 'ALL', child: Text('Mode: All')),
+              DropdownMenuItem(value: 'PHYSICAL', child: Text('Mode: Physical')),
+              DropdownMenuItem(value: 'ONLINE', child: Text('Mode: Online')),
+            ],
+            onChanged: (val) {
+              setState(() => _selectedMode = val ?? 'ALL');
+              _loadConsultations();
+            },
           ),
         ],
-        columnHeaders: const [
-          'ID',
-          'Topic / Title',
-          'Student',
-          'Lecturer',
-          'Date & Time',
-          'Mode',
-          'Status',
-          'Attendance',
-          'Action',
+        columns: const [
+          AdminTableColumn(title: 'ID', fixedWidth: 55, showSort: true),
+          AdminTableColumn(title: 'Topic / Title', flex: 4, showSort: true),
+          AdminTableColumn(title: 'Student', flex: 3, showSort: true),
+          AdminTableColumn(title: 'Lecturer', flex: 3, showSort: true),
+          AdminTableColumn(title: 'Date & Time', fixedWidth: 155, showSort: true),
+          AdminTableColumn(title: 'Mode', fixedWidth: 95, showSort: true),
+          AdminTableColumn(title: 'Status', fixedWidth: 125, showSort: true),
+          AdminTableColumn(title: 'Attendance', fixedWidth: 120),
+          AdminTableColumn(title: 'Action', fixedWidth: 55, alignment: Alignment.centerRight, showSort: false),
         ],
-        items: consultations,
-        rowBuilder: (c) {
+        sortColumnTitle: _sortColumn,
+        sortAscending: _sortAscending,
+        onSort: (col, asc) {
+          setState(() {
+            _sortColumn = col;
+            _sortAscending = asc;
+          });
+        },
+        items: () {
+          final sorted = List<Map<String, dynamic>>.from(consultations);
+          sorted.sort((a, b) {
+            int cmp = 0;
+            switch (_sortColumn.toUpperCase()) {
+              case 'ID':
+                final idA = (a['id'] is int) ? a['id'] as int : int.tryParse(a['id']?.toString() ?? '0') ?? 0;
+                final idB = (b['id'] is int) ? b['id'] as int : int.tryParse(b['id']?.toString() ?? '0') ?? 0;
+                cmp = idA.compareTo(idB);
+                break;
+              case 'TOPIC / TITLE':
+                cmp = (a['title'] ?? '').toString().toLowerCase().compareTo((b['title'] ?? '').toString().toLowerCase());
+                break;
+              case 'STUDENT':
+                cmp = (a['student_name'] ?? '').toString().toLowerCase().compareTo((b['student_name'] ?? '').toString().toLowerCase());
+                break;
+              case 'LECTURER':
+                cmp = (a['lecturer_name'] ?? '').toString().toLowerCase().compareTo((b['lecturer_name'] ?? '').toString().toLowerCase());
+                break;
+              case 'MODE':
+                cmp = (a['mode'] ?? '').toString().toLowerCase().compareTo((b['mode'] ?? '').toString().toLowerCase());
+                break;
+              case 'STATUS':
+                cmp = (a['status'] ?? '').toString().toLowerCase().compareTo((b['status'] ?? '').toString().toLowerCase());
+                break;
+              case 'DATE & TIME':
+              default:
+                final dtStrA = '${a['consultation_date'] ?? ''} ${a['start_time'] ?? ''}'.trim();
+                final dtStrB = '${b['consultation_date'] ?? ''} ${b['start_time'] ?? ''}'.trim();
+                final dtA = DateTime.tryParse(dtStrA) ?? DateTime(1970);
+                final dtB = DateTime.tryParse(dtStrB) ?? DateTime(1970);
+                cmp = dtA.compareTo(dtB);
+                break;
+            }
+            return _sortAscending ? cmp : -cmp;
+          });
+          return sorted;
+        }(),
+        rowBuilder: (c, index) {
           final mode = c['mode'] ?? 'PHYSICAL';
           final att = c['attendance_status'] ?? '—';
+          final formattedLecturer = NameFormatter.formatLecturerName(title: c['lecturer_title'], fullName: c['lecturer_name']);
 
           return [
-            Text('#${c['id']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            Text('#${c['id']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
             Text(
               c['title'] ?? c['category_name'] ?? 'General Consultation',
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
+              overflow: TextOverflow.ellipsis,
             ),
-            Text(c['student_name'] ?? 'Student'),
-            Text(c['lecturer_name'] ?? 'Lecturer'),
-            Text('${c['consultation_date']} ${c['start_time']}'),
+            Text(c['student_name'] ?? 'Student', style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)), overflow: TextOverflow.ellipsis),
+            Text(formattedLecturer, style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)), overflow: TextOverflow.ellipsis),
+            Text('${c['consultation_date'] ?? ''} ${c['start_time'] ?? ''}', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -262,10 +222,24 @@ class _AdminConsultationsScreenState extends State<AdminConsultationsScreen> {
             ),
             AdminStatusBadge(status: c['status'] ?? 'PENDING'),
             AdminStatusBadge(status: att),
-            IconButton(
-              icon: const Icon(Icons.info_outline_rounded, size: 18, color: Color(0xFF2563EB)),
-              tooltip: 'View Booking Details',
-              onPressed: () => _showConsultationDetails(c),
+            Tooltip(
+              message: 'View Booking Details',
+              child: InkWell(
+                onTap: () => _showConsultationDetails(c),
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: const Center(
+                    child: Icon(Icons.visibility_outlined, size: 15, color: Color(0xFF475569)),
+                  ),
+                ),
+              ),
             ),
           ];
         },

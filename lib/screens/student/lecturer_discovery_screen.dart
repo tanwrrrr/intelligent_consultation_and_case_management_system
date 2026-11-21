@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/consultation_models.dart';
 import '../../providers/consultation_provider.dart';
 import '../../providers/profile_provider.dart';
@@ -160,7 +161,7 @@ class _LecturerDiscoveryScreenState extends State<LecturerDiscoveryScreen> {
                                       CircleAvatar(
                                         radius: 28,
                                         backgroundColor: AppColors.roleLecturer.withValues(alpha: 0.15),
-                                        child: const Icon(Icons.psychology, size: 30, color: AppColors.roleLecturer),
+                                        child: const Icon(Icons.person, size: 30, color: AppColors.roleLecturer),
                                       ),
                                       const SizedBox(width: 14),
                                       Expanded(
@@ -168,7 +169,7 @@ class _LecturerDiscoveryScreenState extends State<LecturerDiscoveryScreen> {
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              '${lecturer.title} ${lecturer.fullName}',
+                                              NameFormatter.formatLecturerName(title: lecturer.title, fullName: lecturer.fullName),
                                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                                             ),
                                             const SizedBox(height: 2),
@@ -198,14 +199,23 @@ class _LecturerDiscoveryScreenState extends State<LecturerDiscoveryScreen> {
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.star, color: Colors.amber, size: 16),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              lecturer.averageRating.toStringAsFixed(1),
-                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFB45309)),
-                                            ),
-                                          ],
+                                          children: lecturer.totalReviews > 0
+                                              ? [
+                                                  const Icon(Icons.star, color: Colors.amber, size: 16),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    lecturer.averageRating.toStringAsFixed(1),
+                                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFB45309)),
+                                                  ),
+                                                ]
+                                              : [
+                                                  const Icon(Icons.star_border, color: Color(0xFF64748B), size: 16),
+                                                  const SizedBox(width: 4),
+                                                  const Text(
+                                                    'Not rated',
+                                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF64748B)),
+                                                  ),
+                                                ],
                                         ),
                                       ),
                                     ],

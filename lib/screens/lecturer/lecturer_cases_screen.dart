@@ -62,8 +62,8 @@ class _LecturerCasesScreenState extends State<LecturerCasesScreen> {
       context: context,
       builder: (_) => const CreateCaseDialog(),
     );
-    if (result == true) {
-      _loadCases();
+    if (result == true && mounted) {
+      Provider.of<CaseProvider>(context, listen: false).fetchCases(status: _selectedFilter, silent: true);
     }
   }
 
@@ -101,7 +101,7 @@ class _LecturerCasesScreenState extends State<LecturerCasesScreen> {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
-                children: ['ALL', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((status) {
+                children: ['ALL', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((status) {
                   final isSelected = _selectedFilter == status;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -134,12 +134,14 @@ class _LecturerCasesScreenState extends State<LecturerCasesScreen> {
                             Icon(Icons.folder_open, size: 64, color: AppColors.roleLecturer.withValues(alpha: 0.4)),
                             const SizedBox(height: 16),
                             Text(
-                              'No "$_selectedFilter" cases found.',
+                              _selectedFilter == 'ALL'
+                                  ? 'No cases on record'
+                                  : 'No "$_selectedFilter" cases found',
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 8),
                             const Text(
-                              'Open a continuous follow-up case for a student to track milestones.',
+                              'You do not have any active or past cases.',
                               textAlign: TextAlign.center,
                               style: TextStyle(color: AppColors.textSecondary),
                             ),
@@ -170,7 +172,11 @@ class _LecturerCasesScreenState extends State<LecturerCasesScreen> {
                                   MaterialPageRoute(
                                     builder: (_) => CaseDetailScreen(caseId: c.id, isLecturer: true),
                                   ),
-                                ).then((_) => _loadCases());
+                                ).then((_) {
+                                  if (mounted) {
+                                    Provider.of<CaseProvider>(context, listen: false).fetchCases(status: _selectedFilter, silent: true);
+                                  }
+                                });
                               },
                               child: Padding(
                                 padding: const EdgeInsets.all(16),
@@ -186,13 +192,20 @@ class _LecturerCasesScreenState extends State<LecturerCasesScreen> {
                                             color: AppColors.primaryLight,
                                             borderRadius: BorderRadius.circular(6),
                                           ),
-                                          child: Text(
-                                            c.caseNumber,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 12,
-                                              color: AppColors.primary,
-                                            ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(Icons.folder_outlined, size: 12, color: AppColors.primary),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                c.caseNumber.isNotEmpty ? c.caseNumber : 'Case',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 12,
+                                                  color: AppColors.primary,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                         const SizedBox(width: 8),

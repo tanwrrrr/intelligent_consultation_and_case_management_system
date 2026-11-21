@@ -3,6 +3,7 @@ from app.utils.responses import success_response, error_response
 from app.database import get_db_cursor, check_db_connection
 from app.middlewares.auth_middleware import token_required, require_roles
 from app.services.sse_service import sse_manager
+from app.services.notification_service import create_notification, notify_admins
 
 feedback_bp = Blueprint('feedback', __name__, url_prefix='/api/feedback')
 
@@ -29,7 +30,6 @@ MOCK_REVIEWS = [
 # 1. SUBMIT FEEDBACK (Student Only)
 # ---------------------------------------------------------------------------
 @feedback_bp.route('', methods=['POST'])
-@token_required
 @require_roles('STUDENT')
 def submit_feedback():
     """
@@ -118,15 +118,28 @@ def submit_feedback():
                 WHERE id = %s
             """, (avg_rating, total_reviews, lecturer_profile_id))
 
-            # 5. Notify lecturer
+            # 5. Notify lecturer (in-app + FCM push)
             notif_body = f"{consult['student_name']} rated your session '{consult['title']}' with {rating} stars."
             if comments:
                 notif_body += f' Review: "{comments[:80]}..."' if len(comments) > 80 else f' Review: "{comments}"'
 
-            cursor.execute("""
-                INSERT INTO notifications (user_id, title, body, type, reference_id, reference_type)
-                VALUES (%s, %s, %s, 'SYSTEM', %s, 'feedback')
-            """, (consult['lecturer_user_id'], "New Student Review Received", notif_body, feedback_id))
+            create_notification(
+                user_id=consult['lecturer_user_id'],
+                title="New Student Review Received",
+                body=notif_body,
+                notif_type="SYSTEM",
+                reference_id=feedback_id,
+                reference_type="feedback"
+            )
+
+            # 6. Notify Administrators of new feedback & rating
+            notify_admins(
+                title="New Feedback & Rating",
+                body=f"Student {consult['student_name']} submitted a {rating}-star rating for '{consult['title']}'.",
+                notif_type="SYSTEM",
+                reference_id=feedback_id,
+                reference_type="feedback"
+            )
 
             # Publish real-time event to Admin Dashboard after successful commit
             sse_manager.publish(

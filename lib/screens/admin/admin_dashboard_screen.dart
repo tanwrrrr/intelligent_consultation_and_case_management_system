@@ -2,10 +2,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:fl_chart/fl_chart.dart';
+import '../../core/utils/date_time_helper.dart';
 import '../../models/analytics_models.dart';
 import '../../providers/analytics_provider.dart';
 import '../../providers/admin_provider.dart';
-import '../../providers/admin_realtime_provider.dart';
 import 'components/admin_kpi_card.dart';
 import 'components/admin_status_badge.dart';
 
@@ -242,81 +242,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, height: 1.3),
                 ),
               ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Consumer<AdminRealtimeProvider>(
-            builder: (context, realtime, _) {
-              final isLive = realtime.isConnected;
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isLive ? const Color(0xFF064E3B).withValues(alpha: 0.6) : const Color(0xFF7F1D1D).withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: isLive ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                    width: 1,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isLive ? const Color(0xFF34D399) : const Color(0xFFF87171),
-                        boxShadow: isLive
-                            ? [
-                                BoxShadow(
-                                  color: const Color(0xFF34D399).withValues(alpha: 0.6),
-                                  blurRadius: 6,
-                                  spreadRadius: 2,
-                                )
-                              ]
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          isLive ? 'Real-Time Live (SSE)' : 'Disconnected (Reconnecting...)',
-                          style: TextStyle(
-                            color: isLive ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        if (realtime.lastEventDescription != null)
-                          Text(
-                            'Latest: ${realtime.lastEventDescription}',
-                            style: const TextStyle(
-                              color: Color(0xFF94A3B8),
-                              fontSize: 10,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(width: 12),
-          IconButton(
-            tooltip: 'Force Sync All Analytics',
-            onPressed: () {
-              Provider.of<AnalyticsProvider>(context, listen: false).fetchAll();
-              Provider.of<AdminProvider>(context, listen: false).fetchConsultations();
-            },
-            icon: const Icon(Icons.sync_rounded, size: 18, color: Colors.white70),
-            style: IconButton.styleFrom(
-              backgroundColor: Colors.white.withValues(alpha: 0.1),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
           ),
         ],
@@ -1120,7 +1045,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            act.createdAt,
+                            AppDateTimeHelper.formatLocalDateTime(act.createdAt, fallback: act.createdAt),
                             style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
                           ),
                         ],

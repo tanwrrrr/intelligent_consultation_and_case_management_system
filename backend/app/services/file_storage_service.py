@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 # Default upload root: backend/uploads/   (created automatically)
 _DEFAULT_UPLOAD_FOLDER = str(Path(__file__).resolve().parent.parent.parent / "uploads")
 
-# Maximum per-file upload size: 20 MB
-MAX_CONTENT_LENGTH = 20 * 1024 * 1024  # bytes
+# Maximum per-file upload size: 50 MB
+MAX_CONTENT_LENGTH = 50 * 1024 * 1024  # bytes
 
 # Allowed MIME types — expand as needed
 ALLOWED_MIME_TYPES = {
@@ -42,11 +42,25 @@ ALLOWED_MIME_TYPES = {
     "application/vnd.ms-powerpoint",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "text/plain",
+    "text/csv",
     # Images
     "image/jpeg",
     "image/png",
     "image/gif",
     "image/webp",
+    "image/svg+xml",
+    # Videos
+    "video/mp4",
+    "video/quicktime",
+    "video/x-msvideo",
+    "video/webm",
+    "video/3gpp",
+    "video/x-matroska",
+    # Audio
+    "audio/mpeg",
+    "audio/wav",
+    "audio/ogg",
+    "audio/mp4",
     # Archives
     "application/zip",
     "application/x-zip-compressed",

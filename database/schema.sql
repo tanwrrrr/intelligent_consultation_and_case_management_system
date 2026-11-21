@@ -53,7 +53,7 @@ CREATE TABLE `users` (
     `full_name` VARCHAR(150) NOT NULL,
     `phone_number` VARCHAR(30) NULL,
     `profile_picture_url` VARCHAR(500) NULL,
-    `status` ENUM('ACTIVE', 'INACTIVE', 'SUSPENDED') DEFAULT 'ACTIVE',
+    `status` ENUM('ACTIVE', 'INACTIVE', 'SUSPENDED', 'PENDING_APPROVAL', 'REJECTED') DEFAULT 'ACTIVE',
     `fcm_token` VARCHAR(255) NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -129,7 +129,7 @@ CREATE TABLE `lecturer_expertise` (
     `lecturer_profile_id` INT NOT NULL,
     `category_id` INT NOT NULL,
     `expertise_name` VARCHAR(150) NOT NULL,
-    `proficiency_level` ENUM('BEGINNER', 'INTERMEDIATE', 'EXPERT') DEFAULT 'EXPERT',
+    `proficiency_level` ENUM('BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'EXPERT') DEFAULT 'EXPERT',
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_expertise_lecturer` FOREIGN KEY (`lecturer_profile_id`) REFERENCES `lecturer_profiles` (`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_expertise_category` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`) ON DELETE CASCADE,
@@ -197,6 +197,7 @@ CREATE TABLE `consultation_cases` (
     `lecturer_profile_id` INT NOT NULL,
     `initial_consultation_id` INT NULL,
     `status` ENUM('OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED') DEFAULT 'OPEN',
+    `priority` ENUM('LOW', 'MEDIUM', 'HIGH', 'CRITICAL') DEFAULT 'MEDIUM',
     `resolution_summary` TEXT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -258,8 +259,10 @@ CREATE TABLE `message_files` (
     `file_name` VARCHAR(255) NOT NULL,
     `file_type` VARCHAR(100) NOT NULL,
     `file_size` INT NOT NULL,
-    `firebase_storage_path` VARCHAR(500) NOT NULL,
-    `download_url` VARCHAR(1000) NOT NULL,
+    `firebase_storage_path` VARCHAR(500) NULL,
+    `download_url` VARCHAR(1000) NULL,
+    `local_file_path` VARCHAR(500) NULL,
+    `local_serve_url` VARCHAR(500) NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_msg_file` FOREIGN KEY (`message_id`) REFERENCES `messages` (`id`) ON DELETE CASCADE,
     INDEX `idx_msg_file_message` (`message_id`)
@@ -333,4 +336,33 @@ CREATE TABLE `notifications` (
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_notification_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
     INDEX `idx_notification_user_unread` (`user_id`, `is_read`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------
+-- 18. INSTITUTIONAL DIRECTORY TABLE (Pre-Registered Users)
+-- Authorized TAR UMT Student & Lecturer Institutional Records
+-- -------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `institutional_directory` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `institutional_id` VARCHAR(50) NOT NULL UNIQUE,
+    `email` VARCHAR(191) NOT NULL UNIQUE,
+    `full_name` VARCHAR(150) NOT NULL,
+    `role_id` INT NOT NULL,
+    `registration_year` INT NULL,
+    `faculty` VARCHAR(150) NULL,
+    `program` VARCHAR(150) NULL,
+    `department` VARCHAR(150) NULL,
+    `campus` VARCHAR(100) DEFAULT 'Main Campus (Kuala Lumpur)',
+    `year_of_study` INT DEFAULT 1,
+    `academic_title` VARCHAR(50) DEFAULT 'Dr.',
+    `status` ENUM('ELIGIBLE', 'REGISTERED', 'DISABLED') DEFAULT 'ELIGIBLE',
+    `user_id` INT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT `fk_directory_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`) ON DELETE RESTRICT,
+    CONSTRAINT `fk_directory_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+    INDEX `idx_directory_email` (`email`),
+    INDEX `idx_directory_inst_id` (`institutional_id`),
+    INDEX `idx_directory_status` (`status`),
+    INDEX `idx_directory_role` (`role_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

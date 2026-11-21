@@ -3,9 +3,11 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/recommendation_models.dart';
+import '../../models/profile_models.dart';
 import '../../providers/recommendation_provider.dart';
 import '../../providers/profile_provider.dart';
 import 'book_consultation_sheet.dart';
+import 'student_profile_screen.dart';
 
 class RecommendationsScreen extends StatefulWidget {
   final int? initialCategoryId;
@@ -18,26 +20,37 @@ class RecommendationsScreen extends StatefulWidget {
 
 class _RecommendationsScreenState extends State<RecommendationsScreen> {
   final _keywordsController = TextEditingController();
+  final _scrollController = ScrollController();
 
+  String _selectedFacultyCode = 'ALL';
   int? _selectedCategoryId;
+  int? _selectedTopicId;
   DateTime? _selectedDate;
   String _timeRange = 'ANY'; // ANY, MORNING, AFTERNOON
   bool _hasSearched = false;
+  String _activeMatchMode = 'TOPIC'; // 'TOPIC' or 'INTERESTS'
+  String _keywordsText = ''; // tracks keyword input for button enable/disable
+
+  bool get _canCalculate => _selectedFacultyCode != 'ALL' || _selectedCategoryId != null || _selectedTopicId != null || _keywordsText.trim().isNotEmpty;
 
   @override
   void initState() {
     super.initState();
     _selectedCategoryId = widget.initialCategoryId;
+    _keywordsController.addListener(() {
+      setState(() => _keywordsText = _keywordsController.text);
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final profileProvider = Provider.of<ProfileProvider>(context, listen: false);
       final recProvider = Provider.of<RecommendationProvider>(context, listen: false);
       profileProvider.fetchCategories();
+      profileProvider.fetchStudentProfile();
       recProvider.fetchWeights();
 
       // Auto-trigger search if category passed
       if (_selectedCategoryId != null) {
-        _triggerSearch();
+        _triggerSearch(mode: 'TOPIC');
       }
     });
   }
@@ -45,10 +58,11 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
   @override
   void dispose() {
     _keywordsController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  void _triggerSearch() {
+  void _triggerSearch({String mode = 'TOPIC'}) {
     final recProvider = Provider.of<RecommendationProvider>(context, listen: false);
 
     String? startTime;
@@ -63,22 +77,134 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
 
     final req = RecommendationRequestModel(
       categoryId: _selectedCategoryId,
+      topicId: _selectedTopicId,
+      facultyCode: _selectedFacultyCode == 'ALL' ? null : _selectedFacultyCode,
       description: _keywordsController.text.trim(),
       preferredDate: _selectedDate != null ? DateFormat('yyyy-MM-dd').format(_selectedDate!) : null,
       preferredTimeStart: startTime,
       preferredTimeEnd: endTime,
+      mode: mode,
     );
 
-    setState(() => _hasSearched = true);
+    setState(() {
+      _hasSearched = true;
+      _activeMatchMode = mode;
+    });
+    recProvider.fetchRecommendations(req);
+  }
+
+  void _triggerInterestsSearch() {
+    final profileProvider = Provider.of<ProfileProvider>(context, listen: false);
+    final profile = profileProvider.studentProfile;
+    final interestsStr = profile?.academicInterests ?? '';
+    final interestsList = interestsStr
+        .split(RegExp(r'[,;]'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+
+    if (interestsList.isEmpty) {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      final controller = messenger.showSnackBar(
+        SnackBar(
+          content: const Text('No academic interests saved in your profile yet. Add your interests in Profile to get recommendations.'),
+          backgroundColor: const Color(0xFFD97706),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(
+            label: 'Go to Profile',
+            textColor: Colors.white,
+            onPressed: () {
+              messenger.hideCurrentSnackBar();
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const StudentProfileScreen()),
+              );
+            },
+          ),
+        ),
+      );
+      Future.delayed(const Duration(seconds: 4), () {
+        try {
+          controller.close();
+        } catch (_) {}
+      });
+      return;
+    }
+
+    String? startTime;
+    String? endTime;
+    if (_timeRange == 'MORNING') {
+      startTime = '09:00:00';
+      endTime = '12:00:00';
+    } else if (_timeRange == 'AFTERNOON') {
+      startTime = '13:00:00';
+      endTime = '17:00:00';
+    }
+
+    final req = RecommendationRequestModel(
+      categoryId: null,
+      description: null,
+      preferredDate: _selectedDate != null ? DateFormat('yyyy-MM-dd').format(_selectedDate!) : null,
+      preferredTimeStart: startTime,
+      preferredTimeEnd: endTime,
+      mode: 'INTERESTS',
+    );
+
+    setState(() {
+      _hasSearched = true;
+      _activeMatchMode = 'INTERESTS';
+    });
+    final recProvider = Provider.of<RecommendationProvider>(context, listen: false);
     recProvider.fetchRecommendations(req);
   }
 
   void _openBookingSheet(LecturerRecommendationModel rec) {
+    final profileProvider = Provider.of<ProfileProvider>(context, listen: false);
+    int? effectiveCategoryId = _selectedCategoryId;
+    String? effectiveCategoryName;
+    String? selectedTopicName;
+
+    // Resolve topic name & fallback category from selected topic if category wasn't explicitly picked
+    if (_selectedTopicId != null) {
+      for (final cat in profileProvider.categories) {
+        for (final t in cat.topics) {
+          if (t.id == _selectedTopicId) {
+            selectedTopicName = t.topicName.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+            effectiveCategoryId ??= cat.id;
+            effectiveCategoryName ??= cat.name;
+            break;
+          }
+        }
+        if (selectedTopicName != null) break;
+      }
+    }
+
+    if (effectiveCategoryId != null && effectiveCategoryName == null) {
+      try {
+        effectiveCategoryName = profileProvider.categories
+            .firstWhere((c) => c.id == effectiveCategoryId)
+            .name;
+      } catch (_) {}
+    }
+
+    final typedKeywords = _keywordsController.text.trim();
+    final effectiveTopic = typedKeywords.isNotEmpty ? typedKeywords : selectedTopicName;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => BookConsultationSheet(lecturer: rec.toDiscoveryModel()),
+      builder: (_) => BookConsultationSheet(
+        lecturer: rec.toDiscoveryModel(),
+        initialDate: _selectedDate,
+        initialTimeRange: _timeRange,
+        initialFacultyCode: _selectedFacultyCode == 'ALL' ? null : _selectedFacultyCode,
+        initialCategoryId: effectiveCategoryId,
+        initialCategoryName: effectiveCategoryName,
+        initialTopic: effectiveTopic,
+      ),
     );
   }
 
@@ -87,6 +213,22 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     if (score >= 70.0) return AppColors.primary;
     if (score >= 50.0) return AppColors.warning;
     return AppColors.textSecondary;
+  }
+
+  Widget _buildCompactMetric(String label, String value, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '$label ',
+          style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+        ),
+        Text(
+          value,
+          style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.bold),
+        ),
+      ],
+    );
   }
 
   @override
@@ -101,11 +243,12 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
         title: const Text('Smart Lecturer Recommendation'),
       ),
       body: SingleChildScrollView(
+        controller: _scrollController,
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Criteria Card
+            // Original Criteria Card
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(18),
@@ -136,29 +279,112 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                     ),
                     const Divider(height: 20),
 
-                    // 1. Topic / Category
-                    const Text('1. Consultation Topic / Category', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    // 1. Multi-Faculty Academic Taxonomy Dropdowns
+                    const Text('1. Academic Faculty / Center', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 6),
-                    DropdownButtonFormField<int>(
-                      initialValue: _selectedCategoryId,
+                    DropdownButtonFormField<String>(
+                      value: _selectedFacultyCode,
                       isExpanded: true,
                       decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
-                      hint: const Text('Select a category (optional)...'),
-                      items: [
-                        const DropdownMenuItem<int>(value: null, child: Text('All Categories')),
-                        ...categories.map((cat) {
-                          return DropdownMenuItem<int>(
-                            value: cat.id,
-                            child: Text(cat.name, overflow: TextOverflow.ellipsis),
-                          );
-                        }),
+                      items: const [
+                        DropdownMenuItem(value: 'ALL', child: Text('All Faculties / Interdisciplinary')),
+                        DropdownMenuItem(value: 'FOCS', child: Text('FOCS — Computing & Information Tech')),
+                        DropdownMenuItem(value: 'FAFB', child: Text('FAFB — Accountancy, Finance & Business')),
+                        DropdownMenuItem(value: 'FOET', child: Text('FOET — Engineering & Technology')),
+                        DropdownMenuItem(value: 'FOAS', child: Text('FOAS — Applied Sciences')),
+                        DropdownMenuItem(value: 'FOBE', child: Text('FOBE — Built Environment')),
+                        DropdownMenuItem(value: 'FCCI', child: Text('FCCI — Communication & Creative Industries')),
+                        DropdownMenuItem(value: 'FSSH', child: Text('FSSH — Social Science & Humanities')),
+                        DropdownMenuItem(value: 'CPUS', child: Text('CPUS — Centre for Pre-University Studies')),
                       ],
-                      onChanged: (val) => setState(() => _selectedCategoryId = val),
+                      onChanged: (val) {
+                        setState(() {
+                          _selectedFacultyCode = val ?? 'ALL';
+                          _selectedCategoryId = null;
+                          _selectedTopicId = null;
+                        });
+                      },
                     ),
                     const SizedBox(height: 12),
 
+                    const Text('2. Consultation Category / Field', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    Builder(builder: (ctx) {
+                      final filteredCategories = _selectedFacultyCode == 'ALL'
+                          ? categories
+                          : categories.where((c) => c.facultyCode == _selectedFacultyCode || c.facultyCode == 'GENERAL').toList();
+                      return DropdownButtonFormField<int?>(
+                        value: _selectedCategoryId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                        hint: const Text('Select category (optional)...'),
+                        items: [
+                          const DropdownMenuItem<int?>(value: null, child: Text('All Categories')),
+                          ...filteredCategories.map((cat) {
+                            return DropdownMenuItem<int?>(
+                              value: cat.id,
+                              child: Text(cat.name, overflow: TextOverflow.ellipsis),
+                            );
+                          }),
+                        ],
+                        onChanged: (val) {
+                          setState(() {
+                            _selectedCategoryId = val;
+                            _selectedTopicId = null;
+                          });
+                        },
+                      );
+                    }),
+                    const SizedBox(height: 12),
+
+                    const Text('3. Specific Topic / Skill (Optional)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    Builder(builder: (ctx) {
+                      List<TopicModel> availableTopics = [];
+                      if (_selectedCategoryId != null) {
+                        final matched = categories.where((c) => c.id == _selectedCategoryId);
+                        if (matched.isNotEmpty) {
+                          availableTopics = matched.first.topics;
+                        }
+                      } else if (_selectedFacultyCode != 'ALL') {
+                        availableTopics = categories
+                            .where((c) => c.facultyCode == _selectedFacultyCode)
+                            .expand((c) => c.topics)
+                            .toList();
+                      }
+                      return DropdownButtonFormField<int?>(
+                        value: _selectedTopicId,
+                        isExpanded: true,
+                        itemHeight: null,
+                        menuMaxHeight: 300,
+                        decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                        hint: Text(availableTopics.isEmpty ? 'Select category above first to pick topic' : 'All Topics in Category'),
+                        items: [
+                          const DropdownMenuItem<int?>(value: null, child: Text('All Topics (Broad Match)')),
+                          ...availableTopics.map((topic) {
+                            final cleanName = topic.topicName.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+                            return DropdownMenuItem<int?>(
+                              value: topic.id,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Text(
+                                  cleanName,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  softWrap: true,
+                                  style: const TextStyle(fontSize: 13, height: 1.25),
+                                ),
+                              ),
+                            );
+                          }),
+                        ],
+                        onChanged: availableTopics.isEmpty ? null : (val) => setState(() => _selectedTopicId = val),
+                      );
+                    }),
+                    const SizedBox(height: 12),
+
                     // 2. Keywords / Description
-                    const Text('2. Consultation Keywords / Question Context', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const Text('4. Consultation Keywords / Context (Optional)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 6),
                     TextField(
                       controller: _keywordsController,
@@ -169,7 +395,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                     const SizedBox(height: 12),
 
                     // 3. Preferred Date
-                    const Text('3. Preferred Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const Text('5. Preferred Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 6),
                     InkWell(
                       onTap: () async {
@@ -215,7 +441,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                     const SizedBox(height: 12),
 
                     // 4. Preferred Time Window
-                    const Text('4. Preferred Time Window', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const Text('6. Preferred Time Window', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 6),
                     SegmentedButton<String>(
                       segments: const [
@@ -228,15 +454,34 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // Search Button
+                    // Search Buttons: 2 Distinct Matching Modes
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: recProvider.isLoading ? null : _triggerSearch,
+                        onPressed: recProvider.isLoading || !_canCalculate
+                            ? null
+                            : () => _triggerSearch(mode: 'TOPIC'),
                         icon: const Icon(Icons.calculate_outlined),
-                        label: recProvider.isLoading
+                        label: recProvider.isLoading && _activeMatchMode == 'TOPIC'
                             ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                             : const Text('Calculate Best Lecturer Matches'),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: recProvider.isLoading ? null : _triggerInterestsSearch,
+                        icon: const Icon(Icons.auto_awesome, color: Color(0xFF2563EB), size: 18),
+                        label: recProvider.isLoading && _activeMatchMode == 'INTERESTS'
+                            ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Text('Recommended for Your Interests'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF2563EB),
+                          side: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
                       ),
                     ),
                   ],
@@ -268,10 +513,10 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Recommendation Results List
-            if (recProvider.isLoading)
+            // Recommendation Results List (preserves scroll position without jumping to top)
+            if (recProvider.isLoading && recommendations.isEmpty)
               const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
-            else if (_hasSearched && recommendations.isEmpty)
+            else if (_hasSearched && !recProvider.isLoading && recommendations.isEmpty)
               const Center(
                 child: Padding(
                   padding: EdgeInsets.all(32),
@@ -279,6 +524,11 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                 ),
               )
             else if (recommendations.isNotEmpty) ...[
+              if (recProvider.isLoading)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: LinearProgressIndicator(minHeight: 3),
+                ),
               Row(
                 children: [
                   const Text('Ranked Recommendations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
@@ -290,6 +540,30 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                 ],
               ),
               const SizedBox(height: 12),
+
+              if (_activeMatchMode == 'INTERESTS' && (profileProvider.studentProfile?.academicInterests ?? '').trim().isNotEmpty) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome, size: 18, color: Color(0xFF2563EB)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Matching based on your Profile Academic Interests: ${(profileProvider.studentProfile?.academicInterests ?? '').trim()}',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF), fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
 
               ...recommendations.asMap().entries.map((entry) {
                 final rank = entry.key + 1;
@@ -318,18 +592,17 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                             Container(
                               width: 32,
                               height: 32,
+                              alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: rank == 1 ? AppColors.primary : AppColors.primaryLight,
                                 shape: BoxShape.circle,
                               ),
-                              child: Center(
-                                child: Text(
-                                  '#$rank',
-                                  style: TextStyle(
-                                    color: rank == 1 ? Colors.white : AppColors.primary,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
-                                  ),
+                              child: Text(
+                                '#$rank',
+                                style: TextStyle(
+                                  color: rank == 1 ? Colors.white : AppColors.primary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
                                 ),
                               ),
                             ),
@@ -339,7 +612,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${rec.title} ${rec.fullName}',
+                                    rec.fullName,
                                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                                   ),
                                   Text(
@@ -352,8 +625,10 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                                       const Icon(Icons.star, color: Colors.amber, size: 14),
                                       const SizedBox(width: 4),
                                       Text(
-                                        '${rec.averageRating.toStringAsFixed(1)} ★ (${rec.totalReviews} reviews)',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFB45309)),
+                                        rec.totalReviews > 0
+                                            ? '${rec.averageRating.toStringAsFixed(1)} Stars (${rec.totalReviews} reviews)'
+                                            : 'Not rated (0 reviews)',
+                                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFFB45309)),
                                       ),
                                     ],
                                   ),
@@ -374,8 +649,8 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                                     style: TextStyle(color: scoreColor, fontWeight: FontWeight.bold, fontSize: 16),
                                   ),
                                   Text(
-                                    'Match Score',
-                                    style: TextStyle(color: scoreColor, fontSize: 9, fontWeight: FontWeight.bold),
+                                    'Match',
+                                    style: TextStyle(color: scoreColor, fontSize: 9.5, fontWeight: FontWeight.bold),
                                   ),
                                 ],
                               ),
@@ -383,39 +658,50 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        const Divider(height: 1),
+
+                        // Compact Indicators: Expertise % | Availability % | Rating % (Clean, No pts)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _buildCompactMetric('Expertise', '${bd.expertiseScore.toStringAsFixed(0)}%', AppColors.primary),
+                              Container(width: 1, height: 16, color: const Color(0xFFCBD5E1)),
+                              _buildCompactMetric('Availability', '${bd.availabilityScore.toStringAsFixed(0)}%', AppColors.success),
+                              Container(width: 1, height: 16, color: const Color(0xFFCBD5E1)),
+                              _buildCompactMetric('Rating', '${bd.ratingScore.toStringAsFixed(0)}%', const Color(0xFFD97706)),
+                            ],
+                          ),
+                        ),
                         const SizedBox(height: 12),
 
-                        // Score Breakdown Bars
-                        const Text('Score Breakdown:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                        const SizedBox(height: 8),
-
-                        _buildScoreBar('Expertise Match (50%)', bd.expertiseScore, AppColors.primary),
-                        const SizedBox(height: 6),
-                        _buildScoreBar('Schedule Availability (30%)', bd.availabilityScore, AppColors.success),
-                        const SizedBox(height: 6),
-                        _buildScoreBar('Student Rating (20%)', bd.ratingScore, Colors.amber),
-                        const SizedBox(height: 12),
-
-                        // Match Reasons Chips
+                        // Short Match Reasons (Up to 2 concise bullets)
                         if (rec.matchReasons.isNotEmpty) ...[
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: rec.matchReasons.map((reason) {
-                              return Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: AppColors.background,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: AppColors.cardBorder),
-                                ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: rec.matchReasons.take(2).map((reason) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 5),
                                 child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Icon(Icons.check_circle, size: 12, color: AppColors.success),
-                                    const SizedBox(width: 4),
-                                    Text(reason, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 2),
+                                      child: Icon(Icons.check_circle_outline, size: 14, color: AppColors.success),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        reason,
+                                        softWrap: true,
+                                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569), height: 1.3),
+                                      ),
+                                    ),
                                   ],
                                 ),
                               );
@@ -434,7 +720,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                             ),
                             onPressed: () => _openBookingSheet(rec),
                             icon: const Icon(Icons.calendar_today, size: 16),
-                            label: Text(rank == 1 ? 'Book Top Match Now' : 'Select & Book Consultation'),
+                            label: const Text('Book Consultation'),
                           ),
                         ),
                       ],
@@ -446,31 +732,6 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildScoreBar(String label, double score, Color color) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
-            Text('${score.toStringAsFixed(1)}%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color)),
-          ],
-        ),
-        const SizedBox(height: 3),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            value: score / 100.0,
-            minHeight: 5,
-            backgroundColor: AppColors.cardBorder,
-            valueColor: AlwaysStoppedAnimation<Color>(color),
-          ),
-        ),
-      ],
     );
   }
 }

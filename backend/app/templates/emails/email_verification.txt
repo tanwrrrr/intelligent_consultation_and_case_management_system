@@ -1,0 +1,17 @@
+Hello{% if name %} {{ name }}{% endif %},
+
+Thank you for registering with UniConsult. Please verify your email address to activate your account and access the Intelligent Consultation & Case Management System.
+
+Please visit the link below to verify your email address:
+{{ action_url }}
+
+Security Note:
+If you did not create an account with UniConsult, please ignore this email. No account will be activated without verification.
+
+Best regards,
+UniConsult Team
+Tunku Abdul Rahman University of Management and Technology (TAR UMT)
+
+--------------------------------------------------
+This is an automated security email. Please do not reply directly to this message.
+

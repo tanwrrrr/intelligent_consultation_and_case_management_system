@@ -1,0 +1,5 @@
+role,title,full_name,staff_id,university_email,phone_number,faculty_code,faculty_name,department_name,campus,short_biography,status
+LECTURER,Dr.,Sarah Tan Mei Ling,STF0891,sarahtan@tarc.edu.my,+60123891001,FOCS,Faculty of Computing and Information Technology (FOCS),Department of Computer Science,Main Campus (Kuala Lumpur),Senior Lecturer in Software Engineering & HCI with 10+ years mentoring experience.,ELIGIBLE
+LECTURER,Ts. Dr.,Lim Kah Seng,STF1042,limks@tarc.edu.my,+60124891002,FOCS,Faculty of Computing and Information Technology (FOCS),Department of Software Engineering,Main Campus (Kuala Lumpur),Professional Technologist in Cloud Computing and Flutter Mobile Architecture.,ELIGIBLE
+LECTURER,Assoc. Prof. Dr.,Wong Choon Kit,STF0623,wongck@tarc.edu.my,+60125891003,FOCS,Faculty of Computing and Information Technology (FOCS),Department of Mathematical and Data Science,Main Campus (Kuala Lumpur),Associate Professor and Head of Data Science Research Group.,ELIGIBLE
+

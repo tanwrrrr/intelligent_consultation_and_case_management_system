@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UniConsult — Account Security</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <!-- Firebase SDK (Compat v10.8.0 for zero-build static hosting) -->
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+  <style>
+    :root {
+      --primary-navy: #1E3A8A;
+      --primary-blue: #2563EB;
+      --primary-hover: #1D4ED8;
+      --accent-cyan: #06B6D4;
+      --success-green: #10B981;
+      --success-bg: #ECFDF5;
+      --error-red: #EF4444;
+      --error-bg: #FEF2F2;
+      --text-main: #0F172A;
+      --text-muted: #64748B;
+      --bg-page: #F8FAFC;
+      --card-bg: #FFFFFF;
+      --border-color: #E2E8F0;
+      --radius-card: 16px;
+      --radius-input: 10px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body {
+      background: var(--bg-page);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 460px;
+    }
+
+    .brand-header {
+      text-align: center;
+      margin-bottom: 24px;
+    }
+
+    .brand-logo {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 52px;
+      background: linear-gradient(135deg, var(--primary-navy), var(--primary-blue));
+      border-radius: 14px;
+      color: white;
+      box-shadow: 0 8px 16px -4px rgba(37, 99, 235, 0.35);
+      margin-bottom: 12px;
+    }
+
+    .brand-logo svg {
+      width: 28px;
+      height: 28px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .brand-title {
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--primary-navy);
+      letter-spacing: -0.5px;
+    }
+
+    .brand-subtitle {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border-radius: var(--radius-card);
+      border: 1px solid var(--border-color);
+      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
+      padding: 32px 28px;
+    }
+
+    .section-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin-bottom: 8px;
+      text-align: center;
+    }
+
+    .section-desc {
+      font-size: 14px;
+      color: var(--text-muted);
+      text-align: center;
+      margin-bottom: 24px;
+      line-height: 1.5;
+    }
+
+    .email-badge {
+      display: inline-block;
+      background: #EFF6FF;
+      color: var(--primary-blue);
+      font-weight: 600;
+      font-size: 13px;
+      padding: 6px 12px;
+      border-radius: 20px;
+      margin-bottom: 20px;
+      word-break: break-all;
+      border: 1px solid #DBEAFE;
+    }
+
+    .badge-center {
+      text-align: center;
+    }
+
+    .spinner {
+      width: 44px;
+      height: 44px;
+      border: 4px solid #E2E8F0;
+      border-top-color: var(--primary-blue);
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+      margin: 24px auto;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .icon-status {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 12px auto 20px;
+    }
+
+    .icon-success {
+      background: var(--success-bg);
+      color: var(--success-green);
+    }
+
+    .icon-error {
+      background: var(--error-bg);
+      color: var(--error-red);
+    }
+
+    .icon-status svg {
+      width: 34px;
+      height: 34px;
+      stroke-width: 2.2;
+    }
+
+    .form-group {
+      margin-bottom: 18px;
+      text-align: left;
+    }
+
+    .form-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-main);
+      margin-bottom: 6px;
+    }
+
+    .input-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .input-control {
+      width: 100%;
+      height: 46px;
+      padding: 0 42px 0 14px;
+      font-size: 15px;
+      color: var(--text-main);
+      background: #FFFFFF;
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-input);
+      outline: none;
+      transition: all 0.2s ease;
+    }
+
+    .input-control:focus {
+      border-color: var(--primary-blue);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+
+    .toggle-pwd {
+      position: absolute;
+      right: 12px;
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      padding: 4px;
+    }
+
+    .toggle-pwd:hover {
+      color: var(--text-main);
+    }
+
+    /* Password Requirements Checklist */
+    .checklist-box {
+      background: #F8FAFC;
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 20px;
+      text-align: left;
+    }
+
+    .checklist-header {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 8px;
+    }
+
+    .checklist-item {
+      display: flex;
+      align-items: center;
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      line-height: 1.4;
+      transition: color 0.2s;
+    }
+
+    .checklist-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .checklist-item .dot {
+      width: 16px;
+      height: 16px;
+      margin-right: 8px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .checklist-item .dot svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    .checklist-item.valid {
+      color: #065F46;
+      font-weight: 500;
+    }
+
+    .checklist-item.valid .dot svg {
+      color: var(--success-green);
+    }
+
+    .btn {
+      width: 100%;
+      height: 48px;
+      background: var(--primary-blue);
+      color: white;
+      border: none;
+      border-radius: var(--radius-input);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+      text-decoration: none;
+      margin-top: 10px;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--primary-hover);
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--text-muted);
+      border: 1px solid var(--border-color);
+      margin-top: 10px;
+    }
+
+    .btn-secondary:hover {
+      background: #F1F5F9;
+      color: var(--text-main);
+      box-shadow: none;
+    }
+
+    .footer {
+      text-align: center;
+      margin-top: 24px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="brand-header">
+      <div class="brand-logo">
+        <!-- Academic Graduation Cap Icon -->
+        <svg viewBox="0 0 24 24">
+          <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
+          <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
+        </svg>
+      </div>
+      <h1 class="brand-title">UniConsult</h1>
+      <p class="brand-subtitle">Intelligent Consultation & Case Management System</p>
+    </div>
+
+    <div class="card">
+      <!-- STATE 1: LOADING -->
+      <div id="state-loading">
+        <div class="spinner"></div>
+        <h2 class="section-title">Processing Request</h2>
+        <p class="section-desc">Please wait while we verify your security credentials with Firebase...</p>
+      </div>
+
+      <!-- STATE 2: EMAIL VERIFICATION SUCCESS -->
+      <div id="state-verify-success" class="hidden">
+        <div class="icon-status icon-success">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+        <h2 class="section-title">Email Verified Successfully</h2>
+        <p class="section-desc">
+          Your email address has been verified.<br>
+          You can now return to UniConsult to continue with your account.
+        </p>
+        <button class="btn" onclick="window.close();">Return to App</button>
+      </div>
+
+      <!-- STATE 3: RESET PASSWORD FORM -->
+      <div id="state-reset-form" class="hidden">
+        <h2 class="section-title">Reset Your Password</h2>
+        <p class="section-desc">Create a secure new password for your account.</p>
+        
+        <div class="badge-center">
+          <span class="email-badge" id="reset-email-display">user@example.com</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="new-password">New Password</label>
+          <div class="input-wrapper">
+            <input type="password" id="new-password" class="input-control" placeholder="Enter new password" autocomplete="new-password">
+            <button type="button" class="toggle-pwd" onclick="toggleVisibility('new-password', this)">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="confirm-password">Confirm New Password</label>
+          <div class="input-wrapper">
+            <input type="password" id="confirm-password" class="input-control" placeholder="Re-enter new password" autocomplete="new-password">
+            <button type="button" class="toggle-pwd" onclick="toggleVisibility('confirm-password', this)">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Live Password Requirements Checklist -->
+        <div class="checklist-box">
+          <div class="checklist-header">Password Requirements</div>
+          
+          <div class="checklist-item" id="req-length">
+            <span class="dot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="8"></circle></svg>
+            </span>
+            <span>At least 8 characters in length</span>
+          </div>
+
+          <div class="checklist-item" id="req-combo">
+            <span class="dot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="8"></circle></svg>
+            </span>
+            <span>Uppercase &amp; lowercase, OR letters &amp; numbers</span>
+          </div>
+
+          <div class="checklist-item" id="req-match">
+            <span class="dot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="8"></circle></svg>
+            </span>
+            <span>Passwords match</span>
+          </div>
+        </div>
+
+        <button id="btn-save-password" class="btn" disabled onclick="submitNewPassword()">Save New Password</button>
+      </div>
+
+      <!-- STATE 4: RESET PASSWORD SUCCESS -->
+      <div id="state-reset-success" class="hidden">
+        <div class="icon-status icon-success">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+        <h2 class="section-title">Password Setup Successful</h2>
+        <p class="section-desc" id="reset-success-desc">
+          Your password has been updated.<br>
+          You can now sign in to UniConsult using your new password.
+        </p>
+        <button class="btn" onclick="window.close();">Back to Login</button>
+      </div>
+
+      <!-- STATE 5: ERROR / EXPIRED LINK -->
+      <div id="state-error" class="hidden">
+        <div class="icon-status icon-error">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+        </div>
+        <h2 class="section-title" id="error-title">Link Expired or Invalid</h2>
+        <p class="section-desc" id="error-desc">
+          This security link is invalid or has already expired.<br>
+          Please return to the UniConsult app and request a new one.
+        </p>
+        <button class="btn btn-secondary" onclick="window.close();">Close Window</button>
+      </div>
+    </div>
+
+    <div class="footer">
+      &copy; 2026 UniConsult. All rights reserved. &bull; Secure Authentication by Firebase
+    </div>
+  </div>
+
+  <script>
+    // -------------------------------------------------------------------------
+    // Firebase Web Configuration (Matches lib/firebase_options.dart)
+    // -------------------------------------------------------------------------
+    const firebaseConfig = {
+      apiKey: "AIzaSyB5NUNp4sQHNHqyB36g1UhS2YnPVBtARNQ",
+      authDomain: "fypproject-82e3f.firebaseapp.com",
+      projectId: "fypproject-82e3f",
+      storageBucket: "fypproject-82e3f.firebasestorage.app",
+      messagingSenderId: "827102783147",
+      appId: "1:827102783147:web:d6fc1de763cd2a991739ee"
+    };
+
+    if (!firebase.apps.length) {
+      firebase.initializeApp(firebaseConfig);
+    }
+    const auth = firebase.auth();
+
+    // -------------------------------------------------------------------------
+    // URL Parameter Extraction
+    // -------------------------------------------------------------------------
+    const urlParams = new URLSearchParams(window.location.search);
+    const mode = urlParams.get('mode');
+    const oobCode = urlParams.get('oobCode');
+
+    let accountEmail = '';
+
+    function showState(stateId) {
+      const states = [
+        'state-loading',
+        'state-verify-success',
+        'state-reset-form',
+        'state-reset-success',
+        'state-error'
+      ];
+      states.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+      const target = document.getElementById(stateId);
+      if (target) target.classList.remove('hidden');
+    }
+
+    function showError(title, message) {
+      document.getElementById('error-title').textContent = title || 'Action Failed';
+      document.getElementById('error-desc').innerHTML = message || 'This link is invalid or has expired.';
+      showState('state-error');
+    }
+
+    // -------------------------------------------------------------------------
+    // Route Actions Based on Mode
+    // -------------------------------------------------------------------------
+    window.addEventListener('DOMContentLoaded', () => {
+      if (!mode || !oobCode) {
+        showError('Invalid Security Link', 'No security action was specified. Please open the link sent to your email.');
+        return;
+      }
+
+      switch (mode) {
+        case 'verifyEmail':
+          handleVerifyEmail(oobCode);
+          break;
+        case 'resetPassword':
+          handleResetPassword(oobCode);
+          break;
+        case 'recoverEmail':
+          handleRecoverEmail(oobCode);
+          break;
+        default:
+          showError('Unsupported Action', `Unknown action mode: ${mode}`);
+      }
+    });
+
+    // -------------------------------------------------------------------------
+    // 1. Email Verification Handler
+    // -------------------------------------------------------------------------
+    function handleVerifyEmail(actionCode) {
+      auth.applyActionCode(actionCode)
+        .then(() => {
+          showState('state-verify-success');
+        })
+        .catch(error => {
+          if (error.code === 'auth/invalid-action-code') {
+            showError(
+              'Link Expired or Already Used',
+              'This email verification link is invalid or has already been used.<br>If your account is already verified, you can sign in directly.'
+            );
+          } else {
+            showError('Verification Failed', error.message || 'Unable to verify email address.');
+          }
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Password Reset Handler
+    // -------------------------------------------------------------------------
+    function handleResetPassword(actionCode) {
+      auth.verifyPasswordResetCode(actionCode)
+        .then(email => {
+          accountEmail = email;
+          document.getElementById('reset-email-display').textContent = email;
+          showState('state-reset-form');
+          setupPasswordChecklist();
+        })
+        .catch(error => {
+          if (error.code === 'auth/invalid-action-code' || error.code === 'auth/expired-action-code') {
+            showError(
+              'Reset Link Expired or Invalid',
+              'This password reset link is invalid or has expired.<br>Please request a new password reset link from the login screen.'
+            );
+          } else {
+            showError('Verification Failed', error.message || 'Unable to verify reset link.');
+          }
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Email Recovery Handler
+    // -------------------------------------------------------------------------
+    function handleRecoverEmail(actionCode) {
+      auth.checkActionCode(actionCode)
+        .then(info => {
+          auth.applyActionCode(actionCode).then(() => {
+            showError(
+              'Email Restored',
+              `Your login email has been restored to ${info['data']['email'] || 'your previous address'}. Please sign in with your restored email.`
+            );
+          });
+        })
+        .catch(() => {
+          showError('Recovery Link Expired', 'This recovery link has expired or is invalid.');
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // Real-Time Password Validation Checklist
+    // Policy: Min 8 chars, AND (Upper+Lower OR Letters+Numbers)
+    // -------------------------------------------------------------------------
+    const checkSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+    const circleSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="8"></circle></svg>`;
+
+    function setupPasswordChecklist() {
+      const pwdInput = document.getElementById('new-password');
+      const confirmInput = document.getElementById('confirm-password');
+      const saveBtn = document.getElementById('btn-save-password');
+
+      function validate() {
+        const pwd = pwdInput.value;
+        const confirm = confirmInput.value;
+
+        // Check 1: Min length 8
+        const hasLength = pwd.length >= 8;
+        updateChecklistItem('req-length', hasLength);
+
+        // Check 2: Combination (Upper+Lower OR Letter+Number)
+        const hasUpperAndLower = /[A-Z]/.test(pwd) && /[a-z]/.test(pwd);
+        const hasLettersAndNumbers = /[a-zA-Z]/.test(pwd) && /[0-9]/.test(pwd);
+        const hasCombo = hasUpperAndLower || hasLettersAndNumbers;
+        updateChecklistItem('req-combo', hasCombo);
+
+        // Check 3: Match
+        const isMatch = pwd.length > 0 && pwd === confirm;
+        updateChecklistItem('req-match', isMatch);
+
+        // Enable button only when all criteria pass
+        saveBtn.disabled = !(hasLength && hasCombo && isMatch);
+      }
+
+      pwdInput.addEventListener('input', validate);
+      confirmInput.addEventListener('input', validate);
+    }
+
+    function updateChecklistItem(elementId, isValid) {
+      const item = document.getElementById(elementId);
+      const dot = item.querySelector('.dot');
+      if (isValid) {
+        item.classList.add('valid');
+        dot.innerHTML = checkSvg;
+      } else {
+        item.classList.remove('valid');
+        dot.innerHTML = circleSvg;
+      }
+    }
+
+    function toggleVisibility(inputId, btn) {
+      const input = document.getElementById(inputId);
+      const isPassword = input.type === 'password';
+      input.type = isPassword ? 'text' : 'password';
+      btn.style.color = isPassword ? 'var(--primary-blue)' : 'var(--text-muted)';
+    }
+
+    // -------------------------------------------------------------------------
+    // Submit New Password
+    // -------------------------------------------------------------------------
+    function submitNewPassword() {
+      const newPassword = document.getElementById('new-password').value;
+      const saveBtn = document.getElementById('btn-save-password');
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Updating Password...';
+
+      auth.confirmPasswordReset(oobCode, newPassword)
+        .then(() => {
+          // Authenticate with new credentials to verify email & finalize invitation
+          return auth.signInWithEmailAndPassword(accountEmail, newPassword);
+        })
+        .then((cred) => {
+          return cred.user.getIdToken();
+        })
+        .then((idToken) => {
+          return fetch('/api/auth/complete-invitation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id_token: idToken })
+          }).then(res => res.json()).catch(() => ({}));
+        })
+        .then((data) => {
+          auth.signOut();
+          const role = (data && data.data && data.data.user && data.data.user.role) || '';
+          const descEl = document.getElementById('reset-success-desc');
+          if (descEl) {
+            if (role === 'LECTURER') {
+              descEl.innerHTML =
+                'Your password has been set and your email has been verified.<br>' +
+                'Your lecturer account is now <strong>pending administrator approval</strong>.<br>' +
+                'You will receive access as soon as your department administrator approves your profile.';
+            } else {
+              descEl.innerHTML =
+                'Your password has been created and your account is <strong>active and verified</strong>!<br>' +
+                'You can now sign in directly to the UniConsult app with your email and password.';
+            }
+          }
+          showState('state-reset-success');
+        })
+        .catch(error => {
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Save New Password';
+          if (error.code === 'auth/weak-password') {
+            alert('Password does not meet minimum security requirements.');
+          } else if (error.code === 'auth/expired-action-code') {
+            showError('Link Expired', 'The password reset session has expired. Please request a new link.');
+          } else {
+            // Even if subsequent call failed, password was updated
+            showState('state-reset-success');
+          }
+        });
+    }
+  </script>
+</body>
+</html>
+

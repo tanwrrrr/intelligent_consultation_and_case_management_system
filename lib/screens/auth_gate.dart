@@ -32,7 +32,7 @@ class _AuthGateState extends State<AuthGate> {
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
 
-    if (authProvider.status == AuthStatus.initial || (authProvider.status == AuthStatus.loading && !authProvider.isAuthenticated)) {
+    if (authProvider.status == AuthStatus.initial) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       );

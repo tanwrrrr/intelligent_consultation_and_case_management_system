@@ -1,0 +1,8 @@
+role,full_name,student_id,university_email,phone_number,faculty_code,faculty_name,program_code,program_name,year_of_study,campus,academic_interest,status
+STUDENT,Tan Wei Ren,25WMR09865,tanwr-wm23@student.tarc.edu.my,+60128889999,FOCS,Faculty of Computing and Information Technology (FOCS),RSD,Bachelor of Software Engineering (Honours),3,Main Campus (Kuala Lumpur),Software Engineering & FYP,ELIGIBLE
+STUDENT,Lee Jia Hui,2301452,leejh-wm23@student.tarc.edu.my,+60128881001,FOCS,Faculty of Computing and Information Technology (FOCS),RDS,Bachelor of Computer Science (Honours) in Data Science,2,Main Campus (Kuala Lumpur),Data Science & Big Data,ELIGIBLE
+STUDENT,Wong Jun Jie,2302881,wongjj-wm23@student.tarc.edu.my,+60128881002,FOCS,Faculty of Computing and Information Technology (FOCS),RSD,Bachelor of Software Engineering (Honours),3,Main Campus (Kuala Lumpur),Full Stack & Cloud,ELIGIBLE
+STUDENT,Chong Shu Ting,2401123,chongst-wm24@student.tarc.edu.my,+60128881003,FOCS,Faculty of Computing and Information Technology (FOCS),RIS,Bachelor of Information Technology (Honours) in Information Security,2,Main Campus (Kuala Lumpur),Cybersecurity & Ethical Hacking,ELIGIBLE
+STUDENT,Darren Tan Zhi Wei,2403567,darentan-wm24@student.tarc.edu.my,+60128881004,FOCS,Faculty of Computing and Information Technology (FOCS),RSE,Bachelor of Computer Science (Honours) in Interactive Software Technology,2,Main Campus (Kuala Lumpur),Game Development & Unity,ELIGIBLE
+STUDENT,Rachel Lim Zhi Xin,2500128,rachellim-wm25@student.tarc.edu.my,+60128881005,FOCS,Faculty of Computing and Information Technology (FOCS),RSD,Bachelor of Software Engineering (Honours),1,Main Campus (Kuala Lumpur),Object-Oriented Programming,ELIGIBLE
+

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/name_formatter.dart';
 import '../../models/feedback_models.dart';
+import '../../models/user_model.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/feedback_provider.dart';
 
 class MyReviewsScreen extends StatefulWidget {
@@ -33,12 +36,14 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final authProvider = Provider.of<AuthProvider>(context);
+    final isLecturer = authProvider.currentUser?.role == UserRole.lecturer;
     final provider = Provider.of<FeedbackProvider>(context);
     final reviews = provider.myReviews;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('My Reviews & Ratings'),
+        title: Text(isLecturer ? 'Student Reviews & Ratings' : 'My Reviews & Ratings'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -57,12 +62,17 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
                       children: [
                         Icon(Icons.rate_review_outlined, size: 72, color: AppColors.textMuted.withValues(alpha: 0.4)),
                         const SizedBox(height: 16),
-                        const Text('No Reviews Submitted Yet', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                        Text(
+                          isLecturer ? 'No Student Reviews Yet' : 'No Reviews Submitted Yet',
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                        ),
                         const SizedBox(height: 8),
-                        const Text(
-                          'After your consultation is marked as Completed, you will be able to rate and review your lecturer.',
+                        Text(
+                          isLecturer
+                              ? 'When students complete consultation sessions with you and submit ratings, their feedback and reviews will appear here.'
+                              : 'After your consultation is marked as Completed, you will be able to rate and review your lecturer.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.5),
+                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.5),
                         ),
                       ],
                     ),
@@ -73,13 +83,13 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
                   itemCount: reviews.length,
                   itemBuilder: (ctx, idx) {
                     final review = reviews[idx];
-                    return _buildReviewCard(review);
+                    return _buildReviewCard(review, isLecturer);
                   },
                 ),
     );
   }
 
-  Widget _buildReviewCard(FeedbackModel review) {
+  Widget _buildReviewCard(FeedbackModel review, bool isLecturer) {
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
       child: Padding(
@@ -96,10 +106,29 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
                     children: [
                       Text(review.consultationTitle ?? 'Consultation Session',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), maxLines: 2, overflow: TextOverflow.ellipsis),
-                      if (review.lecturerName != null) ...[
-                        const SizedBox(height: 4),
-                        Text('${review.lecturerTitle ?? "Dr."} ${review.lecturerName}',
-                            style: const TextStyle(fontSize: 12, color: AppColors.roleLecturer, fontWeight: FontWeight.w600)),
+                      if (isLecturer) ...[
+                        if (review.studentName != null) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              const Icon(Icons.person, size: 13, color: AppColors.roleStudent),
+                              const SizedBox(width: 4),
+                              Text('Student: ${review.studentName}',
+                                  style: const TextStyle(fontSize: 12, color: AppColors.roleStudent, fontWeight: FontWeight.w600)),
+                              if (review.studentProgram != null) ...[
+                                const SizedBox(width: 6),
+                                Text('• ${review.studentProgram}',
+                                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ] else ...[
+                        if (review.lecturerName != null) ...[
+                          const SizedBox(height: 4),
+                          Text(NameFormatter.formatLecturerName(title: review.lecturerTitle ?? 'Dr.', fullName: review.lecturerName ?? ''),
+                              style: const TextStyle(fontSize: 12, color: AppColors.roleLecturer, fontWeight: FontWeight.w600)),
+                        ],
                       ],
                     ],
                   ),

@@ -1,26 +1,84 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class ApiConstants {
   // ─── REAL DEVICE IP ─────────────────────────────────────────────────────────
-  // When testing on a physical Android phone (not emulator), set this to your
-  // computer's LAN IP (run `ipconfig` on Windows and find IPv4 Address).
-  // Set _usePhysicalDevice = true to use this IP.
-  static const bool _usePhysicalDevice = true;
-  static const String _physicalDeviceIp = '192.168.0.128';
+  // Default fallback IP if auto-discovery has not cached an IP yet.
+  static const bool _usePhysicalDevice = bool.fromEnvironment(
+    'USE_PHYSICAL_DEVICE',
+    defaultValue: true,
+  );
+  static const String _defaultPhysicalDeviceIp = '192.168.0.110';
+  static String _activeIp = _defaultPhysicalDeviceIp;
+
+  /// Currently active backend IP address for real device.
+  static String get activeIp => _activeIp;
+
+  /// Dynamically updates the backend IP (e.g. from auto-discovery).
+  static void setActiveIp(String ip) {
+    if (ip.trim().isNotEmpty) {
+      _activeIp = ip.trim();
+    }
+  }
+
+  /// Restores any previously auto-discovered IP from persistent storage.
+  static Future<void> initCachedIp() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString('auto_discovered_backend_ip');
+      if (cached != null && cached.isNotEmpty) {
+        _activeIp = cached;
+      }
+    } catch (_) {}
+  }
   // ─────────────────────────────────────────────────────────────────────────────
+
+  static const String _defaultProdApiUrl = String.fromEnvironment(
+    'PROD_API_URL',
+    defaultValue: 'http://13.211.178.158/api',
+  );
+
+  static bool isProductionMode = const bool.fromEnvironment(
+    'USE_PROD_API',
+    defaultValue: true,
+  );
+
+  static bool get usesLocalDiscovery =>
+      !kIsWeb &&
+      !isProductionMode &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          (defaultTargetPlatform == TargetPlatform.android && _usePhysicalDevice));
+
+  static String _activeProdApiUrl = _defaultProdApiUrl;
+  static String get prodApiUrl => _activeProdApiUrl;
+  static set prodApiUrl(String url) {
+    final value = url.trim();
+    if (value.isNotEmpty) {
+      _activeProdApiUrl = value;
+    }
+  }
 
   static String get baseUrl {
     if (kIsWeb) {
-      return 'http://127.0.0.1:5000/api';
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
-      // Use LAN IP for real device, 10.0.2.2 for emulator
-      if (_usePhysicalDevice) {
-        return 'http://$_physicalDeviceIp:5000/api';
+      final origin = Uri.base;
+      if (!origin.hasPort || origin.port == 80 || origin.port == 443) {
+        return '${origin.origin}/api';
       }
-      return 'http://10.0.2.2:5000/api';
-    } else {
-      return 'http://127.0.0.1:5000/api';
+      return '${origin.replace(port: 5000).origin}/api';
     }
+
+    if (isProductionMode) {
+      return _activeProdApiUrl;
+    }
+
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final host = _usePhysicalDevice ? _activeIp : '10.0.2.2';
+      return 'http://$host:5000/api';
+    }
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return 'http://$_activeIp:5000/api';
+    }
+    return 'http://localhost:5000/api';
   }
 
   // Health
@@ -30,6 +88,20 @@ class ApiConstants {
   static const String registerSync = '/auth/register-sync';
   static const String loginSync = '/auth/login-sync';
   static const String me = '/auth/me';
+  static const String sendVerificationEmail = '/auth/send-verification-email';
+  static const String sendPasswordResetEmail = '/auth/send-password-reset-email';
+  static const String checkEligibility = '/auth/check-eligibility';
+
+  // Institutional Directory
+  static const String academicStructure = '/directory/academic-structure';
+  static const String adminDirectory = '/admin/directory';
+  static const String adminDirectoryStudent = '/admin/directory/student';
+  static const String adminDirectoryLecturer = '/admin/directory/lecturer';
+  static const String adminDirectoryImportCsv = '/admin/directory/import-csv';
+  static const String adminDirectoryTemplate = '/admin/directory/template';
+  static const String adminDirectoryTemplateExcel = '/admin/directory/template-excel';
+  static const String adminDirectoryExport = '/admin/directory/export';
+
 
   // Profiles
   static const String studentProfile = '/profile/student';
@@ -71,6 +143,7 @@ class ApiConstants {
   // Analytics
   static const String adminAnalytics = '/analytics/admin/summary';
   static const String lecturerAnalytics = '/analytics/lecturer/workload';
+  static const String analyticsExportExcel = '/analytics/export/excel';
 
   // Admin Management
   static const String adminUsers = '/profile/admin/users';
@@ -83,4 +156,3 @@ class ApiConstants {
   static const String adminEventsTicket = '/admin/events/ticket';
   static const String adminEvents = '/admin/events';
 }
-

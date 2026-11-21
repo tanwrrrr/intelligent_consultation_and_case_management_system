@@ -1,21 +1,62 @@
+class TopicModel {
+  final int id;
+  final int categoryId;
+  final String topicName;
+  final String? facultyCode;
+  final String? description;
+
+  TopicModel({
+    required this.id,
+    required this.categoryId,
+    required this.topicName,
+    this.facultyCode,
+    this.description,
+  });
+
+  factory TopicModel.fromJson(Map<String, dynamic> json) {
+    return TopicModel(
+      id: json['id'] is int ? json['id'] : int.tryParse(json['id'].toString()) ?? 0,
+      categoryId: json['category_id'] is int ? json['category_id'] : int.tryParse(json['category_id'].toString()) ?? 0,
+      topicName: json['topic_name'] ?? json['name'] ?? '',
+      facultyCode: json['faculty_code'],
+      description: json['description'],
+    );
+  }
+}
+
 class CategoryModel {
   final int id;
   final String name;
   final String? description;
+  final String? facultyCode;
+  final String? academicField;
+  final List<TopicModel> topics;
   final bool isActive;
 
   CategoryModel({
     required this.id,
     required this.name,
     this.description,
+    this.facultyCode,
+    this.academicField,
+    this.topics = const [],
     this.isActive = true,
   });
 
   factory CategoryModel.fromJson(Map<String, dynamic> json) {
+    var rawTopics = json['topics'];
+    List<TopicModel> topicsList = [];
+    if (rawTopics is List) {
+      topicsList = rawTopics.map((t) => TopicModel.fromJson(t as Map<String, dynamic>)).toList();
+    }
+
     return CategoryModel(
       id: json['id'] is int ? json['id'] : int.tryParse(json['id'].toString()) ?? 0,
       name: json['name'] ?? '',
       description: json['description'],
+      facultyCode: json['faculty_code'],
+      academicField: json['academic_field'],
+      topics: topicsList,
       isActive: json['is_active'] == 1 || json['is_active'] == true,
     );
   }
@@ -25,6 +66,8 @@ class CategoryModel {
       'id': id,
       'name': name,
       'description': description,
+      'faculty_code': facultyCode,
+      'academic_field': academicField,
       'is_active': isActive ? 1 : 0,
     };
   }

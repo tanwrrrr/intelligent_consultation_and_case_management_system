@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
+import '../../core/network/api_exception.dart';
 import '../../models/realtime_event_model.dart';
 import 'sse_connection.dart';
 
@@ -34,6 +35,13 @@ class AdminRealtimeService {
 
     _reconnectTimer?.cancel();
 
+    // Do not attempt SSE connection if no auth token is set
+    if (_apiClient.authToken == null || _apiClient.authToken!.isEmpty) {
+      debugPrint('[AdminRealtimeService] No active auth token available. Skipping SSE connection.');
+      _handleDisconnect();
+      return;
+    }
+
     try {
       debugPrint('[AdminRealtimeService] Requesting single-use SSE ticket...');
       final ticketResponse = await _apiClient.post(ApiConstants.adminEventsTicket);
@@ -47,6 +55,7 @@ class AdminRealtimeService {
       final sseUrl = '${ApiConstants.baseUrl}${ApiConstants.adminEvents}?ticket=$ticket';
       debugPrint('[AdminRealtimeService] Connecting to SSE: $sseUrl');
 
+      // Close any existing connection prior to creating a new one
       _connection?.close();
       _connection = createSSEConnection();
 
@@ -60,7 +69,7 @@ class AdminRealtimeService {
         },
         onEvent: (String eventName, String dataStr) {
           if (eventName == 'ping') {
-            // Heartbeat
+            // Heartbeat ping from server
             return;
           }
 
@@ -81,6 +90,13 @@ class AdminRealtimeService {
           _handleDisconnect();
         },
       );
+    } on ApiException catch (apiErr) {
+      debugPrint('[AdminRealtimeService] Ticket request failed with ApiException: ${apiErr.statusCode} (${apiErr.code})');
+      if (apiErr.statusCode == 401 || apiErr.statusCode == 403) {
+        // Session invalid or unauthorized — stop reconnection loop
+        _isManualStop = true;
+      }
+      _handleDisconnect();
     } catch (e) {
       debugPrint('[AdminRealtimeService] Connection attempt failed: $e');
       _handleDisconnect();
@@ -88,17 +104,23 @@ class AdminRealtimeService {
   }
 
   void _handleDisconnect() {
-    if (!_isConnected && _reconnectTimer != null && _reconnectTimer!.isActive) {
-      return;
-    }
-
     _isConnected = false;
     _connectionController.add(false);
 
+    // Immediately close any open connection so browser does not retry with dead ticket
+    try {
+      _connection?.close();
+    } catch (_) {}
+    _connection = null;
+
     if (_isManualStop) return;
 
+    if (_reconnectTimer != null && _reconnectTimer!.isActive) {
+      return;
+    }
+
     _reconnectAttempts++;
-    final backoffSeconds = (_reconnectAttempts * 2).clamp(2, 16);
+    final backoffSeconds = (_reconnectAttempts * 3).clamp(3, 30);
     debugPrint('[AdminRealtimeService] Will attempt reconnection in ${backoffSeconds}s (attempt #$_reconnectAttempts)...');
 
     _reconnectTimer?.cancel();
@@ -114,7 +136,9 @@ class AdminRealtimeService {
     _isManualStop = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    _connection?.close();
+    try {
+      _connection?.close();
+    } catch (_) {}
     _connection = null;
     if (_isConnected) {
       _isConnected = false;

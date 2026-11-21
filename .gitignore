@@ -66,6 +66,11 @@ venv/
 # Firebase Admin private keys
 *serviceAccountKey*.json
 *firebase-adminsdk*.json
+*firebase_credentials*.json
+backend/config/
+test_credentials*
+*.credential*
+
 
 # Local uploaded files
 backend/uploads/
@@ -73,3 +78,6 @@ backend/uploads/
 # Database exports containing test/user data
 Dump*.sql
 consultation_management_db_*.sql
+/backend/db_backup_*.sql
+/scratch/
+/scripts/rds_create_user.sql

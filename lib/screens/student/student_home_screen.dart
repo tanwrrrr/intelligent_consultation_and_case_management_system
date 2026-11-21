@@ -49,7 +49,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
     ];
 
     return Scaffold(
-      body: pages[_currentIndex],
+      body: IndexedStack(index: _currentIndex, children: pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
@@ -138,8 +138,17 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          await Future.wait([
+            Provider.of<CaseProvider>(context, listen: false).fetchCases(),
+            Provider.of<ConsultationProvider>(context, listen: false).fetchStudentConsultations(),
+            Provider.of<NotificationProvider>(context, listen: false).fetchUnreadCount(),
+          ]);
+        },
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -275,18 +284,6 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
             const SizedBox(height: 10),
             Card(
               child: ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: AppColors.primaryLight,
-                  child: Icon(Icons.edit_note, color: AppColors.primary),
-                ),
-                title: const Text('Keep Your Profile Updated', style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text('Ensure your degree and interests are up to date for better recommendations.'),
-                trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-                onTap: () => setState(() => _currentIndex = 4),
-              ),
-            ),
-            Card(
-              child: ListTile(
                 leading: CircleAvatar(
                   backgroundColor: const Color(0xFFFEF3C7),
                   child: const Icon(Icons.star_rounded, color: Color(0xFFF59E0B)),
@@ -299,6 +296,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

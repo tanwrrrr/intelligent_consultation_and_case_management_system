@@ -15,3 +15,17 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+
+## Production HTTPS
+
+Provision a certificate for the public hostname and make the full chain and
+private key available as `fullchain.pem` and `privkey.pem` under
+`/etc/nginx/tls/uniconsult/`. Run `bash scripts/deploy_rds.sh <public-hostname>`
+on the server. Nginx serves the portal and API on port 443 and redirects port 80
+to HTTPS.
+
+For Android and desktop release builds, pass
+`--dart-define=PROD_API_URL=https://<public-hostname>/api` using the same
+hostname as the certificate. Release web builds use the page's HTTPS origin.
+For development on an Android emulator, pass
+`--dart-define=USE_PHYSICAL_DEVICE=false`.

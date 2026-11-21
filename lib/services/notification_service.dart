@@ -67,24 +67,4 @@ class NotificationService {
     );
     return response != null;
   }
-
-  Future<bool> sendTestNotification({
-    required String title,
-    required String body,
-    String type = 'SYSTEM',
-    int? referenceId,
-    String? referenceType,
-  }) async {
-    final response = await _apiClient.post(
-      '${ApiConstants.notifications}/test',
-      body: {
-        'title': title,
-        'body': body,
-        'type': type,
-        'reference_id': referenceId,
-        'reference_type': referenceType,
-      },
-    );
-    return response != null;
-  }
 }

@@ -50,18 +50,20 @@ class ConsultationProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> fetchMySlots() async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  Future<void> fetchMySlots({bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
 
     try {
       _mySlots = await _service.getMySlots();
-      _isLoading = false;
-      notifyListeners();
+      _errorMessage = null;
     } catch (e) {
-      _errorMessage = e.toString();
-      _isLoading = false;
+      if (!silent) _errorMessage = e.toString();
+    } finally {
+      if (!silent) _isLoading = false;
       notifyListeners();
     }
   }
@@ -79,7 +81,7 @@ class ConsultationProvider extends ChangeNotifier {
         endTime: endTime,
         recurrenceType: recurrenceType,
       );
-      await fetchMySlots();
+      await fetchMySlots(silent: true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
@@ -91,7 +93,9 @@ class ConsultationProvider extends ChangeNotifier {
   Future<bool> deleteSlot(int slotId) async {
     try {
       await _service.deleteSlot(slotId);
-      await fetchMySlots();
+      _mySlots = _mySlots.where((s) => s.id != slotId).toList();
+      notifyListeners();
+      await fetchMySlots(silent: true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
@@ -101,51 +105,50 @@ class ConsultationProvider extends ChangeNotifier {
   }
 
   Future<bool> bookConsultation(Map<String, dynamic> data) async {
-    _isLoading = true;
     _errorMessage = null;
-    notifyListeners();
-
     try {
       await _service.bookConsultation(data);
-      _isLoading = false;
-      await fetchStudentConsultations();
+      await fetchStudentConsultations(silent: true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
-      _isLoading = false;
       notifyListeners();
       return false;
     }
   }
 
-  Future<void> fetchStudentConsultations({String? status}) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  Future<void> fetchStudentConsultations({String? status, bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
 
     try {
       _studentConsultations = await _service.getStudentConsultations(status: status);
-      _isLoading = false;
-      notifyListeners();
+      _errorMessage = null;
     } catch (e) {
-      _errorMessage = e.toString();
-      _isLoading = false;
+      if (!silent) _errorMessage = e.toString();
+    } finally {
+      if (!silent) _isLoading = false;
       notifyListeners();
     }
   }
 
-  Future<void> fetchLecturerConsultations({String? status}) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  Future<void> fetchLecturerConsultations({String? status, bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
 
     try {
       _lecturerConsultations = await _service.getLecturerConsultations(status: status);
-      _isLoading = false;
-      notifyListeners();
+      _errorMessage = null;
     } catch (e) {
-      _errorMessage = e.toString();
-      _isLoading = false;
+      if (!silent) _errorMessage = e.toString();
+    } finally {
+      if (!silent) _isLoading = false;
       notifyListeners();
     }
   }
@@ -163,7 +166,14 @@ class ConsultationProvider extends ChangeNotifier {
         rejectionReason: rejectionReason,
         meetingLinkOrVenue: meetingLinkOrVenue,
       );
-      await fetchLecturerConsultations();
+      _lecturerConsultations = _lecturerConsultations.map((c) {
+        if (c.id == consultationId) {
+          return c.copyWith(status: status, rejectionReason: rejectionReason ?? c.rejectionReason);
+        }
+        return c;
+      }).toList();
+      notifyListeners();
+      await fetchLecturerConsultations(silent: true);
       return true;
     } catch (e) {
       _errorMessage = e.toString();
@@ -175,14 +185,49 @@ class ConsultationProvider extends ChangeNotifier {
   Future<bool> cancelConsultation(int consultationId, {required String cancellationReason}) async {
     try {
       await _service.cancelConsultation(consultationId, cancellationReason: cancellationReason);
-      await fetchStudentConsultations();
-      await fetchLecturerConsultations();
+      final wasStudentList = _studentConsultations.any((c) => c.id == consultationId);
+      final wasLecturerList = _lecturerConsultations.any((c) => c.id == consultationId);
+
+      // Immediately update local lists in-place without flashing a spinner
+      _studentConsultations = _studentConsultations.map((c) {
+        if (c.id == consultationId) {
+          return c.copyWith(status: 'CANCELLED', cancellationReason: cancellationReason);
+        }
+        return c;
+      }).toList();
+      _lecturerConsultations = _lecturerConsultations.map((c) {
+        if (c.id == consultationId) {
+          return c.copyWith(status: 'CANCELLED', cancellationReason: cancellationReason);
+        }
+        return c;
+      }).toList();
+      notifyListeners();
+
+      if (wasStudentList) {
+        await fetchStudentConsultations(silent: true);
+      } else if (wasLecturerList) {
+        await fetchLecturerConsultations(silent: true);
+      }
       return true;
     } catch (e) {
       _errorMessage = e.toString();
       notifyListeners();
       return false;
     }
+  }
+
+  void markConsultationFeedbackSubmitted(int consultationId, double rating, [String? comments]) {
+    _studentConsultations = _studentConsultations.map((c) {
+      if (c.id == consultationId) {
+        return c.copyWith(
+          hasFeedback: true,
+          feedbackRating: rating,
+          feedbackComments: comments,
+        );
+      }
+      return c;
+    }).toList();
+    notifyListeners();
   }
 
   void clearError() {

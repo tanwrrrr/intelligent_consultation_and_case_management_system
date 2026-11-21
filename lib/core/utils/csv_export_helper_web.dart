@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:typed_data';
 import 'package:web/web.dart' as web;
 
 /// Web implementation of CsvExportHelper using package:web.
@@ -20,17 +22,19 @@ class CsvExportHelper {
 
     final csvString = csvBuffer.toString();
 
-    // Trigger browser file download via Data URI
-    final encoded = base64Encode(utf8.encode(csvString));
-    final dataUri = 'data:text/csv;charset=utf-8;base64,$encoded';
+    // Trigger browser file download via Blob & Object URL (handles large files smoothly)
+    final bytes = Uint8List.fromList(utf8.encode(csvString));
+    final blob = web.Blob([bytes.toJS].toJS, web.BlobPropertyBag(type: 'text/csv;charset=utf-8'));
+    final url = web.URL.createObjectURL(blob);
     final anchor = web.document.createElement('a') as web.HTMLAnchorElement
-      ..href = dataUri
+      ..href = url
       ..download = filename.endsWith('.csv') ? filename : '$filename.csv'
       ..style.display = 'none';
 
-    web.document.body?.append(anchor);
+    web.document.body?.appendChild(anchor);
     anchor.click();
     anchor.remove();
+    web.URL.revokeObjectURL(url);
   }
 
   static String _escapeCsvCell(String cell) {
