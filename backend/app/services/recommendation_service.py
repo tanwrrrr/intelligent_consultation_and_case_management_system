@@ -1,12 +1,221 @@
 import logging
 import datetime
+import re
 from flask import current_app
 from app.database import get_db_cursor, check_db_connection
 
 logger = logging.getLogger(__name__)
 
 # Stopwords to filter during keyword extraction
-STOPWORDS = {'a', 'an', 'the', 'and', 'or', 'in', 'on', 'at', 'to', 'for', 'with', 'by', 'about', 'of', 'my', 'i', 'need', 'help', 'want', 'project', 'topic', 'please'}
+STOPWORDS = {
+    'a', 'an', 'the', 'and', 'or', 'in', 'on', 'at', 'to', 'for', 'with',
+    'by', 'about', 'of', 'my', 'i', 'need', 'help', 'want', 'project',
+    'topic', 'please', 'using', 'based', 'into', 'from'
+}
+
+# Overly broad academic words that should NOT match two unrelated fields on their own
+GENERIC_ACADEMIC_WORDS = {
+    'development', 'engineering', 'management', 'computing', 'design',
+    'system', 'systems', 'analysis', 'planning', 'studies', 'services',
+    'application', 'applications', 'general', 'basic', 'fundamentals',
+    'principles', 'techniques', 'methods', 'strategies', 'strategy',
+    'introduction', 'advanced', 'modern', 'applied', 'science', 'sciences',
+    'technology', 'digital', 'business', 'professional', 'academic',
+    'research', 'practice', 'practices', 'control', 'model', 'models',
+    'modeling', 'modelling', 'processing', 'programming', 'native', 'high',
+    'cross', 'platform', 'full', 'stack', 'standard', 'standards',
+    'fundamentals', 'industry', 'corporate', 'personal', 'international',
+    'architecture', 'architectural'
+}
+
+# Canonical token normalization for common abbreviations / variants
+TOKEN_SYNONYMS = {
+    'app': 'mobile',
+    'apps': 'mobile',
+    'android': 'mobile',
+    'ios': 'mobile',
+    'flutter': 'flutter',
+    'ai': 'intelligence',
+    'ml': 'learning',
+    'dl': 'learning',
+    'nlp': 'nlp',
+    'cv': 'vision',
+    'db': 'database',
+    'rdbms': 'database',
+    'sql': 'sql',
+    'mysql': 'database',
+    'aws': 'cloud',
+    'kubernetes': 'cloud',
+    'k8s': 'cloud',
+    'docker': 'devops',
+    'cicd': 'devops',
+    'terraform': 'cloud',
+    'gitops': 'devops',
+    'microservices': 'backend',
+    'concurrency': 'concurrency',
+    'rest': 'backend',
+    'api': 'backend',
+    'apis': 'backend',
+    'react': 'web',
+    'typescript': 'web',
+    'javascript': 'web',
+    'frontend': 'web',
+    'infosec': 'security',
+    'cyber': 'cybersecurity',
+    'pentest': 'penetration',
+    'fyp': 'fyp',
+    'tax': 'taxation',
+    'taxes': 'taxation',
+    'sst': 'taxation',
+    'audit': 'auditing',
+    'mfrs': 'accounting',
+    'ifrs': 'accounting',
+    'iot': 'iot',
+    'mcu': 'microcontroller',
+    'microcontrollers': 'microcontroller',
+    'esp32': 'microcontroller',
+    'arm': 'microcontroller',
+    'bim': 'bim',
+    'revit': 'bim',
+    'qs': 'surveying',
+    'pr': 'relations',
+    'hr': 'human',
+    'ui': 'uiux',
+    'ux': 'uiux',
+}
+
+PROFICIENCY_RANK = {'EXPERT': 4, 'ADVANCED': 3, 'INTERMEDIATE': 2, 'BEGINNER': 1, 'NONE': 0}
+
+
+def _extract_tokens(text):
+    """Extract normalized word-boundary tokens from free text or labels."""
+    if not text:
+        return []
+    cleaned = re.sub(r'[^a-z0-9]+', ' ', str(text).lower()).strip()
+    if not cleaned:
+        return []
+    raw = cleaned.split()
+    out = []
+    for tok in raw:
+        if tok in STOPWORDS:
+            continue
+        # Keep short domain acronyms (ai, ml, dl, cv, db, ui, ux, pr, hr, qs)
+        if len(tok) < 2:
+            continue
+        if len(tok) == 2 and tok not in TOKEN_SYNONYMS:
+            continue
+        out.append(tok)
+    return out
+
+
+def _distinctive_tokens(text):
+    """
+    Returns two sets:
+      - exact_distinctive: non-generic literal tokens (e.g. 'mobile', 'flutter', 'cloud', 'backend')
+      - expanded_distinctive: exact_distinctive plus canonical synonyms (e.g. 'aws' -> 'cloud')
+    """
+    raw = _extract_tokens(text)
+    exact = set()
+    expanded = set()
+    for t in raw:
+        if t not in GENERIC_ACADEMIC_WORDS:
+            exact.add(t)
+            expanded.add(t)
+        syn = TOKEN_SYNONYMS.get(t)
+        if syn and syn not in GENERIC_ACADEMIC_WORDS:
+            expanded.add(syn)
+    # Also expand well-known two-word domain phrases
+    lower_text = str(text or '').lower()
+    if 'machine learning' in lower_text:
+        expanded.add('ml')
+    if 'deep learning' in lower_text:
+        expanded.add('dl')
+    if 'artificial intelligence' in lower_text:
+        expanded.add('ai')
+    if 'natural language' in lower_text:
+        expanded.add('nlp')
+    if 'computer vision' in lower_text:
+        expanded.add('cv')
+    if 'final year project' in lower_text or 'fyp' in lower_text:
+        exact.add('fyp')
+        expanded.add('fyp')
+    if 'internet of things' in lower_text or 'iot' in lower_text:
+        exact.add('iot')
+        expanded.add('iot')
+    if 'mobile app' in lower_text or 'mobile application' in lower_text:
+        exact.add('mobile')
+        expanded.add('mobile')
+    if 'cloud' in lower_text:
+        exact.add('cloud')
+        expanded.add('cloud')
+    return exact, expanded
+
+
+def _score_phrase_match(query_phrase, exp_name, cat_name=''):
+    """
+    Compares a student interest or target topic phrase against a lecturer's
+    expertise tag and category.
+    Returns match strength:
+      1.0  -> Direct / exact match
+      0.85 -> Strong multi-token or canonical synonym match on expertise tag
+      0.75 -> Clear single distinctive domain-token match on expertise tag
+      0.65 -> Category-level distinctive match
+      0.0  -> No meaningful match
+    """
+    q_clean = (query_phrase or '').lower().strip()
+    e_clean = (exp_name or '').lower().strip()
+    c_clean = (cat_name or '').lower().strip()
+    if not q_clean or not e_clean:
+        return 0.0
+
+    # 1. Literal substring match on expertise tag (guard very short strings)
+    if len(q_clean) >= 4 and (q_clean in e_clean or (len(e_clean) >= 4 and e_clean in q_clean)):
+        return 1.0
+
+    q_exact, q_exp = _distinctive_tokens(q_clean)
+    e_exact, e_exp = _distinctive_tokens(e_clean)
+    c_exact, c_exp = _distinctive_tokens(c_clean)
+
+    # 2. Direct token overlap on expertise tag
+    exact_overlap = q_exact & e_exact
+    exp_overlap = q_exp & e_exp
+
+    if exact_overlap:
+        # All distinctive tokens of shorter side match, or >= 2 distinctive tokens overlap
+        shorter_len = min(len(q_exact), len(e_exact))
+        if len(exact_overlap) >= 2 or (shorter_len > 0 and len(exact_overlap) == shorter_len):
+            return 1.0
+        return 0.85
+
+    if exp_overlap:
+        if len(exp_overlap) >= 2:
+            return 0.85
+        return 0.75
+
+    # 3. Literal or multi-token match on category name (only when distinctive)
+    if len(q_clean) >= 5 and (q_clean in c_clean or (len(c_clean) >= 5 and c_clean in q_clean)):
+        return 0.75
+
+    cat_overlap = q_exact & c_exact
+    if len(cat_overlap) >= 2:
+        return 0.70
+
+    return 0.0
+
+
+def _norm_hms(val):
+    if hasattr(val, 'total_seconds'):
+        tot = int(val.total_seconds())
+        h, rem = divmod(tot, 3600)
+        return f"{h:02d}:{rem // 60:02d}:{rem % 60:02d}"
+    parts = str(val).strip().split(':')
+    if len(parts) >= 2:
+        return f"{int(parts[0]):02d}:{int(parts[1]):02d}:{int(parts[2]) if len(parts) > 2 else 0:02d}"
+    return str(val)
+
+
+def _higher_proficiency(a, b):
+    return a if PROFICIENCY_RANK.get(a, 0) >= PROFICIENCY_RANK.get(b, 0) else b
 
 def calculate_recommendations(
     category_id=None,
@@ -30,11 +239,9 @@ def calculate_recommendations(
     w_avail = current_app.config.get('REC_WEIGHT_AVAILABILITY', 0.30)
     w_rating = current_app.config.get('REC_WEIGHT_RATING', 0.20)
 
-    # Clean keywords
-    tokens = []
-    if keywords_str:
-        raw_tokens = keywords_str.lower().replace(',', ' ').replace('.', ' ').replace('/', ' ').split()
-        tokens = [t for t in raw_tokens if len(t) > 2 and t not in STOPWORDS]
+    # Clean keywords (word-boundary tokens; preserves acronyms like AI/ML/UI/UX/DB/PR)
+    tokens = _extract_tokens(keywords_str) if keywords_str else []
+    query_exact_tokens, query_expanded_tokens = _distinctive_tokens(keywords_str) if keywords_str else (set(), set())
 
     db_connected, _ = check_db_connection()
     if not db_connected:
@@ -113,48 +320,80 @@ def calculate_recommendations(
                 kw_matches = 0
                 has_exact_topic_match = False
                 has_category_match = False
+                has_keyword_expertise_match = False
 
                 is_interests_mode = (mode == 'INTERESTS')
 
                 if is_interests_mode:
                     # ─── MODE 2: RECOMMENDED FOR YOUR INTERESTS ───
                     if student_academic_interests and expertise_list:
-                        matched_interests_details = []
-                        total_bonus = 0.0
+                        matched_interests_details = []  # list of (interest, proficiency, strength, exp_name)
                         for interest in student_academic_interests:
                             interest_clean = interest.lower().strip()
                             if not interest_clean:
                                 continue
 
+                            best_strength = 0.0
                             best_prof_for_interest = None
+                            best_exp_name = None
                             for exp in expertise_list:
-                                exp_name_l = exp['expertise_name'].lower()
-                                cat_name_l = exp['category_name'].lower()
-                                if interest_clean in exp_name_l or interest_clean in cat_name_l or exp_name_l in interest_clean:
+                                strength = _score_phrase_match(
+                                    interest_clean,
+                                    exp['expertise_name'],
+                                    exp['category_name'],
+                                )
+                                if strength >= 0.70:
                                     if exp not in matched_expertise:
                                         matched_expertise.append(exp)
                                     prof = exp.get('proficiency_level', 'INTERMEDIATE')
-                                    if best_prof_for_interest is None or prof == 'EXPERT' or (prof == 'ADVANCED' and best_prof_for_interest != 'EXPERT'):
+                                    if (
+                                        strength > best_strength
+                                        or (
+                                            strength == best_strength
+                                            and PROFICIENCY_RANK.get(prof, 0) > PROFICIENCY_RANK.get(best_prof_for_interest or 'NONE', 0)
+                                        )
+                                    ):
+                                        best_strength = strength
                                         best_prof_for_interest = prof
+                                        best_exp_name = exp['expertise_name']
 
                             if best_prof_for_interest:
-                                matched_interests_details.append((interest, best_prof_for_interest))
-                                if best_prof_for_interest == 'EXPERT':
-                                    total_bonus += 25.0
-                                elif best_prof_for_interest == 'ADVANCED':
-                                    total_bonus += 20.0
-                                elif best_prof_for_interest == 'INTERMEDIATE':
-                                    total_bonus += 14.0
-                                else:
-                                    total_bonus += 8.0
+                                matched_interests_details.append(
+                                    (interest, best_prof_for_interest, best_strength, best_exp_name)
+                                )
 
                         if matched_interests_details:
-                            base = 40.0
-                            expertise_score = min(100.0, base + total_bonus)
-                            primary_interest, primary_prof = matched_interests_details[0]
+                            # Sort matches by (strength DESC, proficiency DESC) so primary match is strongest
+                            matched_interests_details.sort(
+                                key=lambda item: (item[2], PROFICIENCY_RANK.get(item[1], 0)),
+                                reverse=True,
+                            )
+                            primary_interest, primary_prof, primary_strength, primary_exp = matched_interests_details[0]
+
+                            # Primary match base score reflects match quality & proficiency
+                            if primary_strength >= 0.95:
+                                base_by_prof = {'EXPERT': 85.0, 'ADVANCED': 78.0, 'INTERMEDIATE': 70.0, 'BEGINNER': 60.0}
+                            elif primary_strength >= 0.80:
+                                base_by_prof = {'EXPERT': 78.0, 'ADVANCED': 72.0, 'INTERMEDIATE': 64.0, 'BEGINNER': 54.0}
+                            else:
+                                base_by_prof = {'EXPERT': 70.0, 'ADVANCED': 64.0, 'INTERMEDIATE': 56.0, 'BEGINNER': 48.0}
+
+                            expertise_score = base_by_prof.get(primary_prof, 65.0)
+
+                            # Breadth bonus for each additional matched interest
+                            for _, extra_prof, extra_strength, _ in matched_interests_details[1:]:
+                                if extra_strength >= 0.95:
+                                    expertise_score += 9.0 if extra_prof == 'EXPERT' else 7.0
+                                else:
+                                    expertise_score += 6.0 if extra_prof == 'EXPERT' else 4.5
+
+                            expertise_score = min(100.0, expertise_score)
                             match_summary = f"Matches your interest: {primary_interest} ({primary_prof.title()})"
-                            for interest_name, prof_lvl in matched_interests_details[:3]:
-                                reasons.append(f"Matched saved interest: {interest_name} ({prof_lvl.title()}).")
+                            for interest_name, prof_lvl, strength, exp_name in matched_interests_details[:3]:
+                                if strength >= 0.95:
+                                    reasons.append(f"Matched saved interest: {interest_name} ({prof_lvl.title()}).")
+                                else:
+                                    reasons.append(f"Matched saved interest: {interest_name} via {exp_name} ({prof_lvl.title()}).")
                         else:
                             expertise_score = 10.0
                             match_summary = "General academic advising profile"
@@ -168,37 +407,45 @@ def calculate_recommendations(
                             match_summary = "No registered specializations for lecturer"
                             reasons.append("No expertise tags registered for this lecturer.")
                 else:
-                    # ─── MODE 1: CRITERIA MATCHING (TOPIC & CATEGORY) ───
+                    # ─── MODE 1: CRITERIA MATCHING (TOPIC, CATEGORY & KEYWORDS) ───
                     highest_topic_proficiency = 'NONE'
                     highest_cat_proficiency = 'NONE'
                     matched_topic_name = target_topic_name or ""
 
-                    # Check exact topic match
+                    # Check exact / canonical topic match
                     if topic_id or target_topic_name:
                         t_id_int = int(topic_id) if topic_id else None
                         t_name_l = (target_topic_name or '').lower()
+                        best_topic_match_rank = (-1.0, -1)
 
                         for exp in expertise_list:
-                            is_topic_match = False
-                            if t_id_int and exp.get('topic_id') == t_id_int:
-                                is_topic_match = True
-                            elif t_name_l and (t_name_l in exp['expertise_name'].lower() or exp['expertise_name'].lower() in t_name_l):
-                                is_topic_match = True
+                            exp_fac = (exp.get('faculty_code') or '').upper()
+                            # Prevent cross-faculty false positives when topic belongs to a specific faculty
+                            if norm_faculty and exp_fac and exp_fac not in (norm_faculty, 'GENERAL'):
+                                continue
 
-                            if is_topic_match:
+                            topic_strength = 0.0
+                            if t_id_int and exp.get('topic_id') == t_id_int:
+                                topic_strength = 1.1
+                            elif t_name_l:
+                                exp_l = exp['expertise_name'].lower()
+                                if t_name_l in exp_l or (len(exp_l) >= 4 and exp_l in t_name_l):
+                                    topic_strength = 1.0
+                                else:
+                                    s = _score_phrase_match(t_name_l, exp['expertise_name'])
+                                    if s >= 0.85:
+                                        topic_strength = s
+
+                            if topic_strength > 0:
                                 has_exact_topic_match = True
-                                matched_topic_name = exp['expertise_name']
                                 if exp not in matched_expertise:
                                     matched_expertise.append(exp)
                                 p = exp.get('proficiency_level', 'INTERMEDIATE')
-                                if p == 'EXPERT':
-                                    highest_topic_proficiency = 'EXPERT'
-                                elif p == 'ADVANCED' and highest_topic_proficiency not in ('EXPERT',):
-                                    highest_topic_proficiency = 'ADVANCED'
-                                elif p == 'INTERMEDIATE' and highest_topic_proficiency not in ('EXPERT', 'ADVANCED'):
-                                    highest_topic_proficiency = 'INTERMEDIATE'
-                                elif highest_topic_proficiency == 'NONE':
-                                    highest_topic_proficiency = 'BEGINNER'
+                                highest_topic_proficiency = _higher_proficiency(highest_topic_proficiency, p)
+                                candidate_rank = (topic_strength, PROFICIENCY_RANK.get(p, 0))
+                                if candidate_rank > best_topic_match_rank:
+                                    best_topic_match_rank = candidate_rank
+                                    matched_topic_name = exp['expertise_name']
 
                     # Check category match
                     if category_id:
@@ -209,18 +456,48 @@ def calculate_recommendations(
                                 if exp not in matched_expertise:
                                     matched_expertise.append(exp)
                                 p = exp.get('proficiency_level', 'INTERMEDIATE')
-                                if p == 'EXPERT':
-                                    highest_cat_proficiency = 'EXPERT'
-                                elif p == 'ADVANCED' and highest_cat_proficiency not in ('EXPERT',):
-                                    highest_cat_proficiency = 'ADVANCED'
-                                elif p == 'INTERMEDIATE' and highest_cat_proficiency not in ('EXPERT', 'ADVANCED'):
-                                    highest_cat_proficiency = 'INTERMEDIATE'
-                                elif highest_cat_proficiency == 'NONE':
-                                    highest_cat_proficiency = 'BEGINNER'
+                                highest_cat_proficiency = _higher_proficiency(highest_cat_proficiency, p)
 
-                    # Compute base score
+                    # Word-boundary & synonym-aware keyword matching against expertise tags & bio
+                    matched_kw_tags = []
+                    highest_kw_proficiency = 'NONE'
+                    if tokens:
+                        # 1. Match against registered lecturer expertise tags (primary signal)
+                        for exp in expertise_list:
+                            exp_exact, exp_expanded = _distinctive_tokens(f"{exp['expertise_name']} {exp['category_name']}")
+                            exp_raw_set = set(_extract_tokens(f"{exp['expertise_name']} {exp['category_name']}"))
+                            phrase_score = _score_phrase_match(keywords_str, exp['expertise_name'], exp['category_name'])
+                            token_hits = len(query_exact_tokens & exp_exact)
+                            syn_hits = len(query_expanded_tokens & exp_expanded)
+                            # Fallback for queries consisting purely of generic words (e.g. "engineering")
+                            raw_hits = len(set(tokens) & exp_raw_set) if not query_exact_tokens else 0
+
+                            if phrase_score >= 0.75 or token_hits > 0 or syn_hits > 0 or raw_hits > 0:
+                                has_keyword_expertise_match = True
+                                if exp not in matched_expertise:
+                                    matched_expertise.append(exp)
+                                matched_kw_tags.append(exp['expertise_name'])
+                                p = exp.get('proficiency_level', 'INTERMEDIATE')
+                                highest_kw_proficiency = _higher_proficiency(highest_kw_proficiency, p)
+
+                        # 2. Count word-boundary token hits across full lecturer profile (no substring false positives like 'app' in 'applied')
+                        full_profile_text = f"{lecturer['department']} {lecturer['biography'] or ''}"
+                        for exp in expertise_list:
+                            full_profile_text += f" {exp['expertise_name']} {exp['category_name']}"
+                        lec_raw_tokens = set(_extract_tokens(full_profile_text))
+                        _, lec_expanded_tokens = _distinctive_tokens(full_profile_text)
+
+                        if query_exact_tokens:
+                            kw_matches = sum(
+                                1 for t in query_exact_tokens
+                                if t in lec_raw_tokens or TOKEN_SYNONYMS.get(t) in lec_expanded_tokens
+                            )
+                        else:
+                            kw_matches = sum(1 for t in set(tokens) if t in lec_raw_tokens)
+
+                    # Compute base expertise score
                     if has_exact_topic_match:
-                        # Exact topic matches rank highest!
+                        # Exact topic matches rank highest
                         prof_scores = {'EXPERT': 100.0, 'ADVANCED': 90.0, 'INTERMEDIATE': 78.0, 'BEGINNER': 65.0, 'NONE': 70.0}
                         expertise_score = prof_scores.get(highest_topic_proficiency, 80.0)
                         match_summary = f"Specializes in {matched_topic_name} ({highest_topic_proficiency.title()})"
@@ -231,33 +508,45 @@ def calculate_recommendations(
                         expertise_score = prof_scores.get(highest_cat_proficiency, 60.0)
                         match_summary = f"Category match with {highest_cat_proficiency.title()} proficiency"
                         reasons.append(f"Consultation category match with {highest_cat_proficiency.title()} proficiency.")
+                    elif has_keyword_expertise_match:
+                        # Direct keyword match on lecturer's registered specialization tags
+                        prof_scores = {'EXPERT': 84.0, 'ADVANCED': 76.0, 'INTERMEDIATE': 66.0, 'BEGINNER': 56.0, 'NONE': 65.0}
+                        base_kw = prof_scores.get(highest_kw_proficiency, 70.0)
+                        # Scale up slightly if multiple distinct tags or keywords matched
+                        extra = min(16.0, max(0, len(matched_kw_tags) - 1) * 5.0 + max(0, kw_matches - 1) * 4.0)
+                        expertise_score = min(100.0, base_kw + extra)
+                        tag_preview = ', '.join(matched_kw_tags[:2])
+                        match_summary = f"Specializes in {tag_preview} ({highest_kw_proficiency.title()})"
+                        reasons.append(f"Matched expertise: {tag_preview} ({highest_kw_proficiency.title()}).")
                     elif norm_faculty and matches_faculty and not category_id and not topic_id:
                         expertise_score = 70.0
                         match_summary = f"Faculty specialist ({norm_faculty})"
                         reasons.append(f"Registered lecturer under {norm_faculty} faculty.")
+                    elif kw_matches > 0:
+                        # Keywords matched department/biography (no direct tag)
+                        expertise_score = min(65.0, 42.0 + kw_matches * 8.0)
+                        match_summary = "Matched keywords in lecturer profile"
+                        reasons.append(f"Matched {kw_matches} keyword(s) in lecturer department/biography.")
                     else:
-                        expertise_score = 8.0
+                        # No topic/category/keyword specified (e.g. schedule-only search)
+                        expertise_score = 70.0 if not (category_id or topic_id or tokens) else 8.0
                         match_summary = "General academic support"
-                        reasons.append("General faculty profile (no registered tag in this category/topic).")
+                        if category_id or topic_id or tokens:
+                            reasons.append("General faculty profile (no registered tag in this category/topic).")
+                        else:
+                            reasons.append("Active faculty lecturer available for consultation.")
 
-                    # Optional keyword bonus
-                    if tokens:
-                        lec_text = f"{lecturer['department']} {lecturer['biography'] or ''}".lower()
-                        for exp in expertise_list:
-                            lec_text += f" {exp['expertise_name'].lower()} {exp['category_name'].lower()}"
-
-                        kw_matches = sum(1 for t in tokens if t in lec_text)
-                        if kw_matches > 0:
-                            kw_bonus = min(20.0, kw_matches * 7.0)
-                            expertise_score = min(100.0, expertise_score + kw_bonus)
-                            reasons.append(f"Matched {kw_matches} specific keyword(s) in topic/question context.")
+                    # Optional keyword bonus when combined with Category or Topic selection
+                    if tokens and kw_matches > 0 and (has_exact_topic_match or has_category_match):
+                        kw_bonus = min(20.0, kw_matches * 7.0)
+                        expertise_score = min(100.0, expertise_score + kw_bonus)
+                        reasons.append(f"Matched {kw_matches} specific keyword(s) in topic/question context.")
 
                     # Profile interests secondary tie-breaker bonus (max +10)
                     if student_academic_interests and expertise_list:
                         int_matches = 0
                         for interest in student_academic_interests:
-                            interest_clean = interest.lower().strip()
-                            if any(interest_clean in exp['expertise_name'].lower() or interest_clean in exp['category_name'].lower() for exp in expertise_list):
+                            if any(_score_phrase_match(interest, exp['expertise_name'], exp['category_name']) >= 0.80 for exp in expertise_list):
                                 int_matches += 1
                         if int_matches > 0:
                             int_bonus = min(10.0, int_matches * 4.0)
@@ -270,7 +559,9 @@ def calculate_recommendations(
                 else:
                     has_specific_criteria = bool(category_id or topic_id or tokens)
                     if has_specific_criteria:
-                        is_relevant = (has_exact_topic_match or has_category_match or kw_matches > 0) and (
+                        is_relevant = (
+                            has_exact_topic_match or has_category_match or has_keyword_expertise_match or kw_matches > 0
+                        ) and (
                             matches_faculty or has_exact_topic_match or has_category_match
                         )
                     elif norm_faculty:
@@ -306,16 +597,6 @@ def calculate_recommendations(
                         exact_slots = [s for s in slots if str(s['slot_date']) == preferred_date]
 
                         if exact_slots:
-                            def _norm_hms(val):
-                                if hasattr(val, 'total_seconds'):
-                                    tot = int(val.total_seconds())
-                                    h, rem = divmod(tot, 3600)
-                                    return f"{h:02d}:{rem // 60:02d}:{rem % 60:02d}"
-                                parts = str(val).strip().split(':')
-                                if len(parts) >= 2:
-                                    return f"{int(parts[0]):02d}:{int(parts[1]):02d}:{int(parts[2]) if len(parts) > 2 else 0:02d}"
-                                return str(val)
-
                             time_match = False
                             if preferred_time_start and preferred_time_end:
                                 pref_s = _norm_hms(preferred_time_start)
@@ -351,6 +632,25 @@ def calculate_recommendations(
                                 reasons.append("Available on alternative upcoming dates.")
                     except Exception:
                         availability_score = 40.0
+                        relevant_slots = slots[:2]
+                elif preferred_time_start and preferred_time_end:
+                    pref_s = _norm_hms(preferred_time_start)
+                    pref_e = _norm_hms(preferred_time_end)
+                    window_slots = [
+                        s for s in slots
+                        if _norm_hms(s['start_time']) <= pref_e and _norm_hms(s['end_time']) >= pref_s
+                    ]
+                    if len(window_slots) >= 3:
+                        availability_score = 100.0
+                        reasons.append(f"High availability in preferred time window ({len(window_slots)} open slots).")
+                        relevant_slots = window_slots[:3]
+                    elif len(window_slots) >= 1:
+                        availability_score = 80.0
+                        reasons.append(f"Available in preferred time window ({len(window_slots)} open slot(s)).")
+                        relevant_slots = window_slots[:3]
+                    else:
+                        availability_score = 40.0
+                        reasons.append("Available on alternative time windows.")
                         relevant_slots = slots[:2]
                 else:
                     count = len(slots)

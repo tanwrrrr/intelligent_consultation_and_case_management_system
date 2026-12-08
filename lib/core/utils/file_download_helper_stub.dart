@@ -1,6 +1,9 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
+
+const MethodChannel _filesChannel = MethodChannel('com.uniconsult/files');
 
 /// Mobile/Native implementation for saving downloaded files.
 Future<String?> triggerFileDownload(
@@ -10,8 +13,29 @@ Future<String?> triggerFileDownload(
 }) async {
   if (kIsWeb) return null;
 
-  // 1. On Android, attempt direct write to public Downloads directory first
+  final u8Bytes = Uint8List.fromList(bytes);
+
+  // 1. On Android, save natively via MediaStore.Downloads (API 29+) / public Downloads (API <=28)
+  //    Works reliably across Android 8–15 without Scoped Storage Permission Denied errors.
   if (Platform.isAndroid) {
+    try {
+      final savedLocation = await _filesChannel.invokeMethod<String>(
+        'saveFileToDownloads',
+        {
+          'bytes': u8Bytes,
+          'fileName': filename,
+          'mimeType': mimeType,
+        },
+      );
+      if (savedLocation != null && savedLocation.isNotEmpty) {
+        debugPrint('[DownloadHelper] Saved natively to: $savedLocation');
+        return savedLocation;
+      }
+    } catch (e) {
+      debugPrint('[DownloadHelper] Native Android MediaStore save failed: $e');
+    }
+
+    // Legacy fallback: direct write to public Downloads directory
     try {
       final downloadDir = Directory('/storage/emulated/0/Download');
       if (await downloadDir.exists()) {
@@ -30,7 +54,7 @@ Future<String?> triggerFileDownload(
           targetFile = File('${downloadDir.path}/$finalName');
           counter++;
         }
-        await targetFile.writeAsBytes(bytes);
+        await targetFile.writeAsBytes(u8Bytes);
         debugPrint('[DownloadHelper] Saved to Downloads folder: ${targetFile.path}');
         return targetFile.path;
       }
@@ -39,25 +63,26 @@ Future<String?> triggerFileDownload(
     }
   }
 
-  // 2. Fallback to FilePicker.saveFile (SAF system file saver)
+  // 2. Fallback to FilePicker.saveFile (SAF system file saver / desktop save dialog)
   try {
     final uri = await FilePicker.saveFile(
       fileName: filename,
-      bytes: Uint8List.fromList(bytes),
+      bytes: u8Bytes,
       mimeType: mimeType,
     );
-    if (uri != null) {
-      return uri.toString();
+    final savedStr = uri?.toString();
+    if (savedStr != null && savedStr.isNotEmpty) {
+      return savedStr;
     }
   } catch (e) {
     debugPrint('[DownloadHelper] FilePicker.saveFile fallback failed: $e');
   }
 
-  // 3. Fallback to system temp directory
+  // 3. Last-resort fallback to system temp directory
   try {
     final tempDir = Directory.systemTemp;
     final tempFile = File('${tempDir.path}/$filename');
-    await tempFile.writeAsBytes(bytes);
+    await tempFile.writeAsBytes(u8Bytes);
     return tempFile.path;
   } catch (_) {}
 

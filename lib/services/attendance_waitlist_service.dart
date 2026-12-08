@@ -60,6 +60,10 @@ class AttendanceWaitlistService {
     await _apiClient.post('${ApiConstants.waitingList}/$waitlistId/cancel');
   }
 
+  Future<void> declineOfferedSlot(int waitlistId) async {
+    await _apiClient.post('${ApiConstants.waitingList}/$waitlistId/decline');
+  }
+
   Future<int?> acceptOfferedSlot(int waitlistId) async {
     final response = await _apiClient.post(
       '${ApiConstants.waitingList}/$waitlistId/accept',

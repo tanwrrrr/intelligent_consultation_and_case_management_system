@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/recommendation_models.dart';
 import '../../models/profile_models.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/recommendation_provider.dart';
 import '../../providers/profile_provider.dart';
 import 'book_consultation_sheet.dart';
@@ -31,7 +32,13 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
   String _activeMatchMode = 'TOPIC'; // 'TOPIC' or 'INTERESTS'
   String _keywordsText = ''; // tracks keyword input for button enable/disable
 
-  bool get _canCalculate => _selectedFacultyCode != 'ALL' || _selectedCategoryId != null || _selectedTopicId != null || _keywordsText.trim().isNotEmpty;
+  bool get _canCalculate =>
+      _selectedFacultyCode != 'ALL' ||
+      _selectedCategoryId != null ||
+      _selectedTopicId != null ||
+      _keywordsText.trim().isNotEmpty ||
+      _selectedDate != null ||
+      _timeRange != 'ANY';
 
   @override
   void initState() {
@@ -64,6 +71,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
 
   void _triggerSearch({String mode = 'TOPIC'}) {
     final recProvider = Provider.of<RecommendationProvider>(context, listen: false);
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
 
     String? startTime;
     String? endTime;
@@ -84,6 +92,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       preferredTimeStart: startTime,
       preferredTimeEnd: endTime,
       mode: mode,
+      studentUserId: authProvider.currentUser?.id,
     );
 
     setState(() {
@@ -93,8 +102,15 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     recProvider.fetchRecommendations(req);
   }
 
-  void _triggerInterestsSearch() {
+  Future<void> _triggerInterestsSearch() async {
     final profileProvider = Provider.of<ProfileProvider>(context, listen: false);
+    final recProvider = Provider.of<RecommendationProvider>(context, listen: false);
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+
+    // Always fetch latest saved profile from server so recent interest edits take effect immediately
+    await profileProvider.fetchStudentProfile();
+    if (!mounted) return;
+
     final profile = profileProvider.studentProfile;
     final interestsStr = profile?.academicInterests ?? '';
     final interestsList = interestsStr
@@ -150,14 +166,14 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       preferredTimeStart: startTime,
       preferredTimeEnd: endTime,
       mode: 'INTERESTS',
+      studentUserId: authProvider.currentUser?.id,
     );
 
     setState(() {
       _hasSearched = true;
       _activeMatchMode = 'INTERESTS';
     });
-    final recProvider = Provider.of<RecommendationProvider>(context, listen: false);
-    recProvider.fetchRecommendations(req);
+    await recProvider.fetchRecommendations(req);
   }
 
   void _openBookingSheet(LecturerRecommendationModel rec) {
@@ -516,6 +532,27 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
             // Recommendation Results List (preserves scroll position without jumping to top)
             if (recProvider.isLoading && recommendations.isEmpty)
               const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
+            else if (recProvider.errorMessage != null && !recProvider.isLoading)
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline, color: AppColors.error, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Unable to calculate recommendations. Please try again.',
+                        style: const TextStyle(fontSize: 13, color: Color(0xFF991B1B)),
+                      ),
+                    ),
+                  ],
+                ),
+              )
             else if (_hasSearched && !recProvider.isLoading && recommendations.isEmpty)
               const Center(
                 child: Padding(

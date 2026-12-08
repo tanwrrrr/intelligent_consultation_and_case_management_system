@@ -537,7 +537,7 @@ class AuthProvider extends ChangeNotifier {
     } on ApiException {
       rethrow;
     } catch (e) {
-      throw ApiException(message: 'Unable to verify institutional eligibility: ${e.toString()}');
+      throw ApiException(message: 'Unable to verify your eligibility right now. Please try again.');
     }
   }
 

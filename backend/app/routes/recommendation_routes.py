@@ -39,6 +39,7 @@ def get_lecturer_recommendations():
     # Security: Resolve student identity from verified Firebase ID Token rather than trusting client-supplied ID
     effective_student_id = None
     auth_header = request.headers.get('Authorization')
+    token_was_invalid = False
     if auth_header and auth_header.startswith('Bearer '):
         token = auth_header.split(' ', 1)[1]
         decoded = verify_firebase_token(token)
@@ -54,6 +55,17 @@ def get_lecturer_recommendations():
                             effective_student_id = auth_user['id']
                 except Exception:
                     pass
+        else:
+            token_was_invalid = True
+
+    # If caller explicitly sent an expired/invalid Bearer token for personalized INTERESTS mode,
+    # return 401 so ApiClient can refresh the Firebase ID token and retry cleanly.
+    if token_was_invalid and (mode or '').upper() == 'INTERESTS':
+        return error_response(
+            "Invalid or expired authentication token",
+            "INVALID_TOKEN",
+            401
+        )
 
     # Fall back to client ID only when unauthenticated (e.g. mock test tokens or public discovery)
     if not effective_student_id and client_student_id:

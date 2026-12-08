@@ -120,8 +120,8 @@ def add_directory_student():
     if not valid_acad:
         return error_response(acad_err, "INVALID_ACADEMIC_COMBINATION", 400)
 
-    # Validate email
-    is_valid_email, domain_type, err_msg = validate_institutional_email(email)
+    # Validate email (students must strictly use @student.tarc.edu.my)
+    is_valid_email, domain_type, err_msg = validate_institutional_email(email, expected_role='STUDENT')
     if not is_valid_email or domain_type != 'STUDENT':
         return error_response(
             err_msg or "Student university email must end with '@student.tarc.edu.my'.",
@@ -491,8 +491,15 @@ def import_csv_directory():
                     if k and not k.startswith('_')
                 }
 
-                # Authoritative role is strictly determined by target_role endpoint parameter (PART 4 & PART 6)
+                # Smart role detection: default to target_role, but auto-switch if the uploaded
+                # template columns unambiguously belong to Lecturer (staff_id/department) or Student
                 row_role = target_role if target_role in ['STUDENT', 'LECTURER'] else 'STUDENT'
+                has_lecturer_cols = any(k in clean_row for k in ('staff_id', 'department', 'department_name'))
+                has_student_cols = any(k in clean_row for k in ('student_id', 'programme', 'program', 'program_name', 'admission_year', 'intake_year', 'registration_year', 'year_of_study'))
+                if has_lecturer_cols and not has_student_cols:
+                    row_role = 'LECTURER'
+                elif has_student_cols and not has_lecturer_cols:
+                    row_role = 'STUDENT'
 
                 role_id = role_map.get(row_role)
                 if not role_id:

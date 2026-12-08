@@ -14,25 +14,21 @@ class Config:
     DEBUG = os.getenv('FLASK_DEBUG', '1') == '1'
     PORT = int(os.getenv('PORT', 5000))
 
-    # MySQL Configuration
     DB_HOST = os.getenv('DB_HOST', 'localhost')
     DB_PORT = int(os.getenv('DB_PORT', 3306))
     DB_USER = os.getenv('DB_USER', 'root')
     DB_PASSWORD = os.getenv('DB_PASSWORD', 'root')
     DB_NAME = os.getenv('DB_NAME', 'consultation_management_db')
     
-    # MySQL TLS / SSL Configuration (e.g. for AWS RDS)
     DB_SSL_CA = os.getenv('DB_SSL_CA', '')
     DB_SSL_VERIFY = os.getenv('DB_SSL_VERIFY', '1') in ('1', 'true', 'True')
 
-    # Connection Pooling Settings
     DB_POOL_SIZE = int(os.getenv('DB_POOL_SIZE', 10))
     DB_MAX_OVERFLOW = int(os.getenv('DB_MAX_OVERFLOW', 20))
     DB_POOL_RECYCLE = int(os.getenv('DB_POOL_RECYCLE', 1800))
     DB_POOL_TIMEOUT = int(os.getenv('DB_POOL_TIMEOUT', 30))
     DB_CONNECT_TIMEOUT = int(os.getenv('DB_CONNECT_TIMEOUT', 10))
 
-    # SQLAlchemy Database URI
     SQLALCHEMY_DATABASE_URI = (
         f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
         "?charset=utf8mb4"

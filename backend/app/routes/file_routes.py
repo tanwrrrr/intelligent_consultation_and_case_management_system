@@ -11,6 +11,7 @@ Endpoint:  GET /api/files/<path:file_path>
 Header:    Authorization: Bearer <firebase_id_token>
 """
 
+import mimetypes
 import os
 from pathlib import Path
 from flask import Blueprint, request, current_app, abort, send_file
@@ -36,7 +37,8 @@ def download_file(file_path):
 
     # Sanitise the requested path — prevent directory traversal
     # file_path is relative, e.g.  messages/42/abc123.pdf
-    safe_path = Path(file_path)
+    normalized_rel = file_path.lstrip('/').replace('\\', '/')
+    safe_path = Path(normalized_rel)
     if any(part in ('..', '.') for part in safe_path.parts):
         abort(400)
 
@@ -44,14 +46,15 @@ def download_file(file_path):
 
     # Authorisation check via DB
     original_filename = None
+    db_mime_type = None
     if db_connected and role_name != 'ADMIN':
         try:
             with get_db_cursor() as cursor:
-                local_serve_url = f"/api/files/{file_path}"
+                local_serve_url = f"/api/files/{normalized_rel}"
 
                 # Students & Lecturers: may access files in their messages, cases, or consultations
                 cursor.execute("""
-                    SELECT mf.id, mf.file_name
+                    SELECT mf.id, mf.file_name, mf.file_type
                     FROM message_files mf
                     JOIN messages m ON mf.message_id = m.id
                     LEFT JOIN consultations c ON m.consultation_id = c.id
@@ -60,23 +63,24 @@ def download_file(file_path):
                     LEFT JOIN consultation_cases cc ON m.case_id = cc.id
                     LEFT JOIN student_profiles sp_cc ON cc.student_profile_id = sp_cc.id
                     LEFT JOIN lecturer_profiles lp_cc ON cc.lecturer_profile_id = lp_cc.id
-                    WHERE (mf.local_serve_url = %s OR mf.local_file_path = %s)
+                    WHERE (mf.local_serve_url = %s OR mf.local_file_path = %s OR mf.download_url = %s)
                       AND (
                         m.sender_id = %s OR m.receiver_id = %s
                         OR sp_c.user_id = %s OR lp_c.user_id = %s
                         OR sp_cc.user_id = %s OR lp_cc.user_id = %s
                       )
                     LIMIT 1
-                """, (local_serve_url, file_path, user_id, user_id, user_id, user_id, user_id, user_id))
+                """, (local_serve_url, normalized_rel, local_serve_url, user_id, user_id, user_id, user_id, user_id, user_id))
 
                 row = cursor.fetchone()
                 if row:
                     original_filename = row.get('file_name')
+                    db_mime_type = row.get('file_type')
                 else:
                     # Check if file is registered to another user's message
                     cursor.execute(
-                        "SELECT id FROM message_files WHERE local_serve_url = %s OR local_file_path = %s LIMIT 1",
-                        (local_serve_url, file_path)
+                        "SELECT id FROM message_files WHERE local_serve_url = %s OR local_file_path = %s OR download_url = %s LIMIT 1",
+                        (local_serve_url, normalized_rel, local_serve_url)
                     )
                     file_registered = cursor.fetchone()
                     if file_registered:
@@ -89,16 +93,20 @@ def download_file(file_path):
             current_app.logger.warning(f"[FileRoute] DB auth check failed: {e}")
 
     # Resolve absolute path
-    abs_path = get_absolute_path(str(safe_path), current_app._get_current_object())
+    abs_path = get_absolute_path(safe_path.as_posix(), current_app._get_current_object())
     if not abs_path or not os.path.exists(abs_path):
         return error_response("File not found on server", "NOT_FOUND", 404)
+
+    force_download = request.args.get('download', '').lower() in ('1', 'true', 'yes')
+    guessed_mime = db_mime_type or mimetypes.guess_type(original_filename or abs_path)[0] or 'application/octet-stream'
 
     try:
         return send_file(
             abs_path,
-            as_attachment=False,   # inline display (PDF, images); client can force download
+            mimetype=guessed_mime,
+            as_attachment=force_download,
             download_name=original_filename or safe_path.name,
-            conditional=True       # support If-Modified-Since / ETag caching
+            conditional=False,
         )
     except Exception as e:
         current_app.logger.error(f"[FileRoute] Error serving '{file_path}': {e}")

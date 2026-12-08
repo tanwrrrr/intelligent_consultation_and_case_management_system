@@ -137,7 +137,6 @@ def token_required(f):
                 "is_mock_user": True
             }
 
-        # User must exist in database in production
         if not user:
             return error_response(
                 message="User account not found. Please complete registration.",
@@ -145,7 +144,6 @@ def token_required(f):
                 status_code=404
             )
 
-        # Enforce account status restrictions
         user_status = user.get('status', 'ACTIVE')
         if user_status == 'PENDING_APPROVAL':
             return error_response(
@@ -172,7 +170,6 @@ def token_required(f):
                 status_code=403
             )
 
-        # Attach authenticated user and authoritative role to Flask global context
         g.current_user = user
         g.current_role = user.get('role_name')
         return f(*args, **kwargs)

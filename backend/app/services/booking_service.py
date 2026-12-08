@@ -3,7 +3,6 @@ def check_booking_conflict(
     start_time, end_time, exclude_consultation_id=None
 ):
     "Check for overlapping consultations inside the caller's transaction."
-    # 1. Check Lecturer schedule conflict
     query_lecturer = """
         SELECT id, title, start_time, end_time, status
         FROM consultations
@@ -26,7 +25,6 @@ def check_booking_conflict(
         status = conflicting_lecturer_slot['status']
         return True, f"Lecturer already has a {status.lower()} consultation scheduled from {conflicting_lecturer_slot['start_time']} to {conflicting_lecturer_slot['end_time']}."
 
-    # 2. Check Student schedule conflict
     query_student = """
         SELECT id, title, start_time, end_time, status
         FROM consultations

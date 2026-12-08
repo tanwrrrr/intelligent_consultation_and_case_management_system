@@ -20,6 +20,8 @@ class AdminDashboardScreen extends StatefulWidget {
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   // Consumes shared AnalyticsProvider and AdminProvider data initialized by AdminHomeScreen
+  static const int _recentPageSize = 5;
+  int _recentConsultationsPage = 0;
 
   // --- Safe Calculation Helpers ---
   static int _safePercent(num? value, num? total) {
@@ -873,8 +875,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // 5. Recent Consultations Card
+  // 5. Recent Consultations Card (with compact pagination)
   Widget _buildRecentConsultationsCard(List<Map<String, dynamic>> recent) {
+    final totalItems = recent.length;
+    final totalPages = totalItems == 0 ? 1 : (totalItems / _recentPageSize).ceil();
+    final safePage = _recentConsultationsPage.clamp(0, totalPages - 1);
+    final startIdx = safePage * _recentPageSize;
+    final endIdx = math.min(startIdx + _recentPageSize, totalItems);
+    final pageItems = totalItems == 0 ? const <Map<String, dynamic>>[] : recent.sublist(startIdx, endIdx);
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -913,19 +922,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ],
           ),
           const SizedBox(height: 14),
-          if (recent.isEmpty)
+          if (pageItems.isEmpty)
             const Padding(
               padding: EdgeInsets.all(24),
               child: Center(child: Text('No consultation records found', style: TextStyle(color: Color(0xFF64748B)))),
             )
-          else
+          else ...[
             ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: recent.length,
+              itemCount: pageItems.length,
               separatorBuilder: (_, index) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
               itemBuilder: (context, idx) {
-                final c = recent[idx];
+                final c = pageItems[idx];
                 final student = c['student_name'] ?? 'Student';
                 final lecturer = c['lecturer_name'] ?? 'Lecturer';
                 final title = c['title'] ?? 'Consultation Topic';
@@ -954,9 +963,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A))),
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
+                            ),
                             const SizedBox(height: 2),
-                            Text('$student → $lecturer • $date', style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                            Text(
+                              '$student → $lecturer • $date',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                            ),
                           ],
                         ),
                       ),
@@ -966,6 +985,59 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 );
               },
             ),
+            if (totalPages > 1) ...[
+              const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Showing ${startIdx + 1}–$endIdx of $totalItems',
+                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: safePage > 0
+                            ? () => setState(() => _recentConsultationsPage = safePage - 1)
+                            : null,
+                        icon: const Icon(Icons.chevron_left_rounded, size: 16),
+                        label: const Text('Prev', style: TextStyle(fontSize: 12)),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          'Page ${safePage + 1} / $totalPages',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: safePage < totalPages - 1
+                            ? () => setState(() => _recentConsultationsPage = safePage + 1)
+                            : null,
+                        icon: const Icon(Icons.chevron_right_rounded, size: 16),
+                        label: const Text('Next', style: TextStyle(fontSize: 12)),
+                        iconAlignment: IconAlignment.end,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ],
         ],
       ),
     );

@@ -95,6 +95,17 @@ class _LecturerSlotsScreenState extends State<LecturerSlotsScreen> {
                                 if (picked != null) {
                                   setDialogState(() {
                                     selectedDate = picked;
+                                    final isToday = picked.year == now.year && picked.month == now.month && picked.day == now.day;
+                                    if (isToday) {
+                                      final nowMins = now.hour * 60 + now.minute;
+                                      final curStartMins = startTime.hour * 60 + startTime.minute;
+                                      if (curStartMins <= nowMins) {
+                                        final nextStart = (((nowMins + 15) ~/ 15) * 15).clamp(0, 23 * 60);
+                                        final nextEnd = (nextStart + 60).clamp(nextStart + 15, 23 * 60 + 55);
+                                        startTime = TimeOfDay(hour: nextStart ~/ 60, minute: nextStart % 60);
+                                        endTime = TimeOfDay(hour: nextEnd ~/ 60, minute: nextEnd % 60);
+                                      }
+                                    }
                                     localError = null;
                                   });
                                 }
@@ -251,11 +262,14 @@ class _LecturerSlotsScreenState extends State<LecturerSlotsScreen> {
 
                                     final provider = Provider.of<ConsultationProvider>(context, listen: false);
 
-                                    // Client-side overlap pre-check
+                                    // Client-side overlap pre-check (ignore past slots for new WEEKLY rules)
                                     for (final s in provider.mySlots) {
                                       final sameDate = s.slotDate == dateStr;
                                       final sameDayOfWeek = selectedDate.weekday == DateTime.tryParse(s.slotDate)?.weekday;
-                                      final relevant = sameDate || (s.recurrenceType == 'WEEKLY' && sameDayOfWeek) || (recurrence == 'WEEKLY' && sameDayOfWeek);
+                                      final isOnOrAfterSelected = s.slotDate.compareTo(dateStr) >= 0;
+                                      final relevant = sameDate ||
+                                          (s.recurrenceType == 'WEEKLY' && sameDayOfWeek) ||
+                                          (recurrence == 'WEEKLY' && sameDayOfWeek && isOnOrAfterSelected);
 
                                       if (relevant) {
                                         final sStart = s.startMinutes;

@@ -83,7 +83,38 @@ class _WaitingListScreenState extends State<WaitingListScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(ok ? 'Removed from waiting list.' : 'Failed to cancel waiting list'),
+            content: Text(ok ? 'Removed from waiting list.' : (provider.errorMessage ?? 'Failed to cancel waiting list')),
+            backgroundColor: ok ? AppColors.info : AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  void _declineOffer(WaitingListModel item) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Decline Offered Slot?'),
+        content: const Text('Are you sure you want to decline this slot offer? It will be offered to the next student in the queue.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Offer')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Decline Offer'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true && mounted) {
+      final provider = Provider.of<AttendanceWaitlistProvider>(context, listen: false);
+      final ok = await provider.declineOfferedSlot(item.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(ok ? 'Offer declined.' : (provider.errorMessage ?? 'Failed to decline offer')),
             backgroundColor: ok ? AppColors.info : AppColors.error,
           ),
         );
@@ -319,7 +350,7 @@ final item = items[idx];
                                         ),
                                         const SizedBox(width: 8),
                                         OutlinedButton(
-                                          onPressed: () => _cancelWaitlist(item),
+                                          onPressed: () => _declineOffer(item),
                                           child: const Text('Decline'),
                                         ),
                                       ],

@@ -301,11 +301,16 @@ def run_migration(host, port, user, password, database):
 
 if __name__ == '__main__':
     import argparse
+    import os
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
     parser = argparse.ArgumentParser()
-    parser.add_argument('--target', choices=['local', 'rds'], default='local')
+    parser.add_argument('--host', default=os.getenv('DB_HOST', '127.0.0.1'))
+    parser.add_argument('--port', type=int, default=int(os.getenv('DB_PORT', '3306')))
+    parser.add_argument('--user', default=os.getenv('DB_USER', 'root'))
+    parser.add_argument('--password', default=os.getenv('DB_PASSWORD', ''))
+    parser.add_argument('--database', default=os.getenv('DB_NAME', 'consultation_management_db'))
     args = parser.parse_args()
 
-    if args.target == 'local':
-        run_migration('127.0.0.1', 3306, 'root', 'admin123', 'consultation_management_db')
-    elif args.target == 'rds':
-        run_migration('uniconsult-fyp-db.cp62kyqu8m2o.ap-southeast-2.rds.amazonaws.com', 3306, 'admin', 'MasterPassword2026!', 'consultation_management_db')
+    run_migration(args.host, args.port, args.user, args.password, args.database)

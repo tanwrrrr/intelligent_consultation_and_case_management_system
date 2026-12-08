@@ -446,7 +446,6 @@ def _generate_excel_response(filename, sheet_title, headers, rows):
             val_str = str(cell.value or '')
             max_len = max(max_len, len(val_str))
         col_letter = get_column_letter(col[0].column)
-        # Ensure at least width 20 so date YYYY-MM-DD and timestamps never show #######
         ws.column_dimensions[col_letter].width = max(max_len + 5, 20)
 
     buf = io.BytesIO()

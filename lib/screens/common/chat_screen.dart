@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/network/api_exception.dart';
 import '../../core/utils/file_download_helper.dart';
 import '../../models/message_models.dart';
 import '../../providers/auth_provider.dart';
@@ -874,11 +875,32 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  String _resolveAttachmentUrl(MessageFileModel file) {
+    String raw = (file.localServeUrl != null && file.localServeUrl!.trim().isNotEmpty)
+        ? file.localServeUrl!.trim()
+        : file.downloadUrl.trim();
+
+    if (raw.isEmpty && file.localFilePath != null && file.localFilePath!.trim().isNotEmpty) {
+      final cleanRel = file.localFilePath!.trim().replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+      raw = '/api/files/$cleanRel';
+    }
+    if (raw.isEmpty) return '';
+
+    // Normalize any absolute URL pointing to /api/files/... (e.g., stale LAN IP or localhost)
+    // back to a relative /api/files/... path so ApiClient routes it to the active server.
+    final apiFilesIdx = raw.indexOf('/api/files/');
+    if (apiFilesIdx > 0) {
+      return raw.substring(apiFilesIdx);
+    }
+    if (!raw.startsWith('http://') && !raw.startsWith('https://') && !raw.startsWith('/')) {
+      return '/api/files/$raw';
+    }
+    return raw;
+  }
+
   Future<void> _openImageViewer(MessageFileModel file) async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final url = (file.localServeUrl != null && file.localServeUrl!.isNotEmpty)
-        ? file.localServeUrl!
-        : file.downloadUrl;
+    final url = _resolveAttachmentUrl(file);
 
     if (url.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -887,87 +909,140 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
+    Future<List<int>> loadImageBytes() async {
+      return authProvider.apiClient.getBytes(url);
+    }
+
+    Future<List<int>> bytesFuture = loadImageBytes();
+
     showDialog(
       context: context,
       builder: (ctx) {
-        return Dialog(
-          backgroundColor: Colors.black,
-          insetPadding: const EdgeInsets.all(8),
-          child: Stack(
-            children: [
-              Center(
-                child: FutureBuilder<List<int>>(
-                  future: authProvider.apiClient.getBytes(url),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const CircularProgressIndicator(color: Colors.white);
-                    }
-                    if (snapshot.hasError || !snapshot.hasData || snapshot.data!.isEmpty) {
-                      return const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.cloud_off_rounded, color: Colors.white54, size: 56),
-                            SizedBox(height: 16),
-                            Text(
-                              'File Unavailable',
-                              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                              textAlign: TextAlign.center,
-                            ),
-                            SizedBox(height: 8),
-                            Text(
-                              'This attachment is no longer available on the server.',
-                              style: TextStyle(color: Colors.white60, fontSize: 13, height: 1.4),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
-                      );
-                    }
-                    return InteractiveViewer(
-                      maxScale: 4.0,
-                      child: Image.memory(
-                        Uint8List.fromList(snapshot.data!),
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) {
-                          return const Padding(
-                            padding: EdgeInsets.all(24),
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return Dialog(
+              backgroundColor: Colors.black,
+              insetPadding: const EdgeInsets.all(8),
+              child: Stack(
+                children: [
+                  Center(
+                    child: FutureBuilder<List<int>>(
+                      future: bytesFuture,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState == ConnectionState.waiting) {
+                          return const CircularProgressIndicator(color: Colors.white);
+                        }
+                        if (snapshot.hasError || !snapshot.hasData || snapshot.data!.isEmpty) {
+                          final err = snapshot.error;
+                          final isNotFound = err is ApiException && err.statusCode == 404;
+                          final isForbidden = err is ApiException && err.statusCode == 403;
+                          final title = isNotFound
+                              ? 'File Unavailable'
+                              : isForbidden
+                                  ? 'Access Denied'
+                                  : 'Unable to Load Image';
+                          final subtitle = isNotFound
+                              ? 'This attachment is no longer available on the server.'
+                              : isForbidden
+                                  ? 'You do not have permission to view this attachment.'
+                                  : 'Please check your internet connection and tap Retry.';
+                          return Padding(
+                            padding: const EdgeInsets.all(24),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.broken_image_rounded, color: Colors.white54, size: 56),
-                                SizedBox(height: 16),
+                                const Icon(Icons.cloud_off_rounded, color: Colors.white54, size: 56),
+                                const SizedBox(height: 16),
                                 Text(
-                                  'Image Preview Error',
-                                  style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                                  title,
+                                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                                   textAlign: TextAlign.center,
                                 ),
-                                SizedBox(height: 8),
+                                const SizedBox(height: 8),
                                 Text(
-                                  'The image format could not be decoded.',
-                                  style: TextStyle(color: Colors.white60, fontSize: 13),
+                                  subtitle,
+                                  style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
                                   textAlign: TextAlign.center,
                                 ),
+                                if (!isNotFound && !isForbidden) ...[
+                                  const SizedBox(height: 16),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      side: const BorderSide(color: Colors.white54),
+                                    ),
+                                    icon: const Icon(Icons.refresh, size: 18),
+                                    label: const Text('Retry'),
+                                    onPressed: () {
+                                      setDialogState(() {
+                                        bytesFuture = loadImageBytes();
+                                      });
+                                    },
+                                  ),
+                                ],
                               ],
                             ),
                           );
-                        },
-                      ),
-                    );
-                  },
-                ),
+                        }
+                        return InteractiveViewer(
+                          maxScale: 4.0,
+                          child: Image.memory(
+                            Uint8List.fromList(snapshot.data!),
+                            fit: BoxFit.contain,
+                            errorBuilder: (context, error, stackTrace) {
+                              return const Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.broken_image_rounded, color: Colors.white54, size: 56),
+                                    SizedBox(height: 16),
+                                    Text(
+                                      'Image Preview Error',
+                                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    SizedBox(height: 8),
+                                    Text(
+                                      'The image format could not be decoded.',
+                                      style: TextStyle(color: Colors.white60, fontSize: 13),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Download / Save',
+                          icon: const Icon(Icons.download_rounded, color: Colors.white, size: 24),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _downloadAttachment(file);
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Close',
+                          icon: const Icon(Icons.close, color: Colors.white, size: 26),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white, size: 26),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -975,9 +1050,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _downloadAttachment(MessageFileModel file) async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final url = (file.localServeUrl != null && file.localServeUrl!.isNotEmpty)
-        ? file.localServeUrl!
-        : file.downloadUrl;
+    final url = _resolveAttachmentUrl(file);
 
     if (url.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -986,38 +1059,60 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Downloading ${file.fileName}...'),
-        duration: const Duration(seconds: 1),
+        duration: const Duration(seconds: 2),
       ),
     );
 
     try {
-      final bytes = await authProvider.apiClient.getBytes(url);
+      final bytes = await authProvider.apiClient.getBytes(
+        url,
+        queryParams: const {'download': '1'},
+      );
       if (bytes.isEmpty) throw Exception('Empty file downloaded');
 
-      final savedPath = await triggerFileDownload(bytes, file.fileName, mimeType: file.fileType);
+      final savedPath = await triggerFileDownload(
+        bytes,
+        file.fileName,
+        mimeType: file.fileType,
+      );
 
       if (mounted) {
-        final message = savedPath != null
-            ? '${file.fileName} saved successfully!\nSaved to: $savedPath'
-            : '${file.fileName} downloaded successfully!';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(message),
-            backgroundColor: AppColors.success,
-            duration: const Duration(seconds: 4),
-          ),
-        );
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        if (savedPath != null && savedPath.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${file.fileName} saved to $savedPath'),
+              backgroundColor: AppColors.success,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not save ${file.fileName} to device storage.'),
+              backgroundColor: AppColors.error,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
         final errStr = e.toString();
-        final isNotFound = errStr.contains('404') || errStr.contains('NOT_FOUND');
+        final isNotFound = (e is ApiException && e.statusCode == 404) ||
+            errStr.contains('404') ||
+            errStr.contains('NOT_FOUND');
+        final isForbidden = (e is ApiException && e.statusCode == 403);
         final message = isNotFound
-            ? 'File unavailable: This attachment was not found on the server (HTTP 404).'
-            : 'Download failed: Please check your network connection and try again.';
+            ? 'This attachment is no longer available on the server.'
+            : isForbidden
+                ? 'You do not have permission to download this attachment.'
+                : 'Download failed. Please check your internet connection and try again.';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(message),

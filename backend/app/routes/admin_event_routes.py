@@ -143,7 +143,6 @@ def issue_sse_ticket():
         message="SSE ticket issued successfully"
     )
 
-
 @admin_events_bp.route('', methods=['GET'])
 def stream_admin_events():
     """

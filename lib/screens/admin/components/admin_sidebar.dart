@@ -250,17 +250,8 @@ class _AdminSidebarState extends State<AdminSidebar> {
         child: Row(
           mainAxisAlignment: widget.isCollapsed
               ? MainAxisAlignment.center
-              : MainAxisAlignment.spaceBetween,
+              : MainAxisAlignment.end,
           children: [
-            if (!widget.isCollapsed)
-              const Text(
-                'Collapse Sidebar',
-                style: TextStyle(
-                  color: Color(0xFF64748B),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
             Icon(
               widget.isCollapsed
                   ? Icons.keyboard_double_arrow_right_rounded

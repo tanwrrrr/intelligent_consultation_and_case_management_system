@@ -9,15 +9,19 @@ import 'admin_toast.dart';
 
 /// Modal dialog matching Image 1 ("Import Users from CSV / Excel")
 class AdminImportModal extends StatefulWidget {
+  final BuildContext? hostContext;
   final VoidCallback? onImportSuccess;
 
-  const AdminImportModal({super.key, this.onImportSuccess});
+  const AdminImportModal({super.key, this.hostContext, this.onImportSuccess});
 
   static Future<void> show(BuildContext context, {VoidCallback? onImportSuccess}) {
     return showDialog(
       context: context,
       barrierDismissible: true,
-      builder: (ctx) => AdminImportModal(onImportSuccess: onImportSuccess),
+      builder: (ctx) => AdminImportModal(
+        hostContext: context,
+        onImportSuccess: onImportSuccess,
+      ),
     );
   }
 
@@ -117,31 +121,33 @@ class _AdminImportModalState extends State<AdminImportModal> {
 
       if (!mounted) return;
 
-      // Check result counts and errors
-      final imported = res['imported_count'] ?? res['successful_rows'] ?? 0;
-      final skipped = res['skipped_count'] ?? res['failed_rows'] ?? 0;
-      final errors = (res['row_level_errors'] as List? ?? res['skipped_records'] as List? ?? []);
+      // Check result counts and errors safely
+      final int imported = (res['imported_count'] as num?)?.toInt() ??
+          (res['successful_rows'] as num?)?.toInt() ??
+          0;
+      final int skipped = (res['skipped_count'] as num?)?.toInt() ??
+          (res['failed_rows'] as num?)?.toInt() ??
+          0;
+      final List errors =
+          (res['row_level_errors'] as List?) ?? (res['skipped_records'] as List?) ?? const [];
       final errorMsg = res['error'];
 
-      // Capture parent context before closing modal
-      final rootNav = Navigator.of(context, rootNavigator: true);
-      final parentCtx = rootNav.context;
-
+      final hostCtx = widget.hostContext;
       Navigator.of(context).pop();
 
-      if (!parentCtx.mounted) return;
+      widget.onImportSuccess?.call();
+
+      if (hostCtx == null || !hostCtx.mounted) return;
 
       if (errorMsg != null && errorMsg.toString().isNotEmpty) {
-        AdminToast.showError(parentCtx, errorMsg.toString(), title: 'Import Failed');
+        AdminToast.showError(hostCtx, errorMsg.toString(), title: 'Import Failed');
       } else if (skipped > 0) {
-        _showResultSummary(parentCtx, imported, skipped, errors);
+        _showResultSummary(hostCtx, imported, skipped, errors);
       } else if (imported > 0) {
-        AdminToast.showSuccess(parentCtx, '$imported user account(s) pre-registered successfully.');
+        AdminToast.showSuccess(hostCtx, '$imported user account(s) pre-registered successfully.');
       } else {
-        AdminToast.showWarning(parentCtx, 'No valid records were imported from the selected file.');
+        AdminToast.showWarning(hostCtx, 'No valid records were imported from the selected file.');
       }
-
-      widget.onImportSuccess?.call();
     } catch (e) {
       if (mounted) {
         AdminToast.showError(context, 'Import failed: $e');

@@ -27,7 +27,7 @@ def check_eligibility():
 
     is_valid, domain_type, err_msg = validate_institutional_email(email)
     if not is_valid:
-        # Check if email is an authorized pre-registered lecturer using @gmail.com
+        # Allow pre-registered lecturers using an authorized @gmail.com email
         if email.endswith('@gmail.com'):
             try:
                 with get_db_cursor() as cursor:
@@ -911,11 +911,9 @@ def send_password_reset_email_route():
     if not email:
         return error_response("Missing required field: email", "VALIDATION_ERROR", 400)
 
-    # Rate limiting: max 5 requests per 10 minutes per email
     now = time.time()
     is_testing = current_app.config.get('TESTING', False)
     history = _reset_rate_limits.setdefault(email, [])
-    # Clean up requests older than 10 minutes (600 seconds)
     history = [t for t in history if now - t < 600]
     _reset_rate_limits[email] = history
 
@@ -926,7 +924,6 @@ def send_password_reset_email_route():
             429
         )
 
-    # Uniform message to prevent email enumeration
     uniform_msg = "If an account with this email address exists, password reset instructions have been sent."
 
     try:
@@ -945,7 +942,6 @@ def send_password_reset_email_route():
                 details={"fallback_recommended": True}
             )
     except Exception as e:
-        # Check if user not found in Firebase Auth — still return uniform success to prevent enumeration
         err_str = str(e)
         if "UserNotFoundError" in err_str or "no user record" in err_str.lower():
             return success_response(data={"success": True, "provider": "custom_smtp"}, message=uniform_msg, status_code=200)

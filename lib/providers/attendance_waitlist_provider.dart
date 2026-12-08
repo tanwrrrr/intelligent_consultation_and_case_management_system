@@ -98,8 +98,22 @@ class AttendanceWaitlistProvider extends ChangeNotifier {
   }
 
   Future<bool> cancelWaitingList(int waitlistId) async {
+    _errorMessage = null;
     try {
       await _service.cancelWaitingList(waitlistId);
+      await fetchWaitingList(silent: true);
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> declineOfferedSlot(int waitlistId) async {
+    _errorMessage = null;
+    try {
+      await _service.declineOfferedSlot(waitlistId);
       await fetchWaitingList(silent: true);
       return true;
     } catch (e) {

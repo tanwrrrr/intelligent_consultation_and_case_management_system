@@ -9,10 +9,28 @@ from app.services.booking_service import check_booking_conflict
 from app.services.firebase_service import send_push_notification
 from app.services.sse_service import sse_manager
 from app.services.notification_service import create_notification, notify_admins
+from app.services.waiting_list_service import (
+    offer_slot_to_waiting_list,
+    cleanup_orphaned_offers_for_slot,
+)
 
 logger = logging.getLogger(__name__)
 
 consultation_bp = Blueprint('consultations', __name__, url_prefix='/api/consultations')
+
+# Student cancellation cutoff before consultation start (in minutes).
+# Default: 120 minutes (= 2 hours). Change this single value (e.g. 2) for live demo testing.
+CANCEL_CUTOFF_MINUTES = 120
+
+
+def _get_cancel_cutoff_minutes():
+    try:
+        val = current_app.config.get('CANCEL_CUTOFF_MINUTES')
+        if val is not None:
+            return int(val)
+    except Exception:
+        pass
+    return CANCEL_CUTOFF_MINUTES
 
 
 def auto_cancel_past_pending_consultations(cursor):
@@ -379,6 +397,9 @@ def create_slot():
             if not lp:
                 return error_response("Lecturer profile not found", "NOT_FOUND", 404)
 
+            # Clean up expired unbooked slots first so past slots from earlier today never cause false overlap
+            auto_delete_past_slots(cursor)
+
             # 3. Interval-overlap validation against existing slots:
             # Overlap condition between [s1, e1] and [s2, e2]: s1 < e2 AND e1 > s2
             # Check A: Same date overlap (both one-time and recurring slots defined for this date)
@@ -398,18 +419,18 @@ def create_slot():
                     409
                 )
 
-            # Check B: Weekly recurring rule overlap on matching day of week
+            # Check B: Weekly recurring rule overlap on matching day of week (only against active/future slots)
             cursor.execute("""
                 SELECT id, slot_date, start_time, end_time, recurrence_type
                 FROM consultation_slots
                 WHERE lecturer_profile_id = %s
                   AND (
                       (recurrence_type = 'WEEKLY' AND DAYOFWEEK(slot_date) = DAYOFWEEK(%s))
-                      OR (%s = 'WEEKLY' AND DAYOFWEEK(slot_date) = DAYOFWEEK(%s))
+                      OR (%s = 'WEEKLY' AND slot_date >= %s AND DAYOFWEEK(slot_date) = DAYOFWEEK(%s))
                   )
                   AND start_time < %s AND end_time > %s
                 LIMIT 1
-            """, (lp['id'], slot_date, recurrence_type, slot_date, end_time, start_time))
+            """, (lp['id'], slot_date, recurrence_type, slot_date, slot_date, end_time, start_time))
             recurring_overlap = cursor.fetchone()
             if recurring_overlap:
                 return error_response(
@@ -440,14 +461,53 @@ def create_slot():
                 INSERT INTO consultation_slots (lecturer_profile_id, slot_date, start_time, end_time, is_available, recurrence_type)
                 VALUES (%s, %s, %s, %s, TRUE, %s)
             """, (lp['id'], slot_date, start_time, end_time, recurrence_type))
+            new_slot_id = cursor.lastrowid
 
-            return success_response(
-                data={"id": cursor.lastrowid, "slot_date": slot_date, "start_time": start_time, "end_time": end_time, "recurrence_type": recurrence_type},
-                message="Consultation slot added successfully",
-                status_code=201
+            # Check waiting_list: auto-offer this newly created slot to the best conflict-free WAITING student
+            slot_offered_entry = offer_slot_to_waiting_list(
+                cursor,
+                lecturer_profile_id=lp['id'],
+                slot_date=slot_date,
+                start_time_val=start_time,
+                end_time_val=end_time,
+                recurrence_type=recurrence_type,
             )
     except Exception as e:
         return error_response(f"Database error: {str(e)}", "SERVER_ERROR", 500)
+
+    # Notify offered waiting-list student (in-app + FCM push) & Admin SSE after commit
+    if slot_offered_entry:
+        lecturer_name = g.current_user.get('full_name') or 'Your lecturer'
+        offer_date = slot_offered_entry['preferred_date']
+        offer_s = slot_offered_entry['offered_start_time'][:5]
+        offer_e = slot_offered_entry['offered_end_time'][:5]
+        create_notification(
+            user_id=slot_offered_entry['student_user_id'],
+            title="Consultation Slot Available!",
+            body=f"{lecturer_name} opened a new consultation slot on {offer_date} ({offer_s} - {offer_e}). Review and accept your offer!",
+            notif_type="WAITING_LIST",
+            reference_id=slot_offered_entry['id'],
+            reference_type="waiting_list"
+        )
+        sse_manager.publish(
+            event_name="waiting_list.updated",
+            section="waiting_list",
+            entity_id=slot_offered_entry['id'],
+            data={"status": "OFFERED", "preferred_date": offer_date}
+        )
+
+    return success_response(
+        data={
+            "id": new_slot_id,
+            "slot_date": slot_date,
+            "start_time": start_time,
+            "end_time": end_time,
+            "recurrence_type": recurrence_type,
+            "offered_waitlist_id": slot_offered_entry['id'] if slot_offered_entry else None
+        },
+        message="Consultation slot added successfully",
+        status_code=201
+    )
 
 
 @consultation_bp.route('/slots/<int:slot_id>', methods=['DELETE'])
@@ -482,17 +542,49 @@ def delete_slot(slot_id):
                     409
                 )
 
+            # Fetch slot details before deletion so any orphaned OFFERED waiting-list entries can be cleaned up
+            cursor.execute("""
+                SELECT id, slot_date, start_time, end_time
+                FROM consultation_slots
+                WHERE id = %s AND lecturer_profile_id = %s
+                FOR UPDATE
+            """, (slot_id, lp['id']))
+            slot_row = cursor.fetchone()
+            if not slot_row:
+                return error_response("Slot not found or not owned by you", "NOT_FOUND", 404)
+
             cursor.execute("""
                 DELETE FROM consultation_slots
                 WHERE id = %s AND lecturer_profile_id = %s
             """, (slot_id, lp['id']))
 
-            if cursor.rowcount == 0:
-                return error_response("Slot not found or not owned by you", "NOT_FOUND", 404)
-
-            return success_response(message="Slot deleted successfully")
+            reverted_offers = cleanup_orphaned_offers_for_slot(
+                cursor,
+                lecturer_profile_id=lp['id'],
+                slot_date=slot_row['slot_date'],
+                start_time_val=slot_row['start_time'],
+                end_time_val=slot_row['end_time'],
+            )
     except Exception as e:
         return error_response(f"Database error: {str(e)}", "SERVER_ERROR", 500)
+
+    for rev in reverted_offers:
+        create_notification(
+            user_id=rev['student_user_id'],
+            title="Waiting List Offer Updated",
+            body=f"The offered slot on {rev['preferred_date']} is no longer available. You remain at the front of the waiting list.",
+            notif_type="WAITING_LIST",
+            reference_id=rev['id'],
+            reference_type="waiting_list"
+        )
+        sse_manager.publish(
+            event_name="waiting_list.updated",
+            section="waiting_list",
+            entity_id=rev['id'],
+            data={"status": "WAITING"}
+        )
+
+    return success_response(message="Slot deleted successfully")
 
 
 # -----------------------------------------------------------------------------
@@ -634,6 +726,16 @@ def book_consultation():
             if slot_id is not None:
                 cursor.execute("UPDATE consultation_slots SET is_available = FALSE WHERE id = %s", (slot_id,))
 
+            # 4b. Clean up any matching waiting list entries (mark booking student's own entry ACCEPTED; revert other orphaned offers)
+            reverted_waitlist_offers = cleanup_orphaned_offers_for_slot(
+                cursor,
+                lecturer_profile_id=lecturer_profile_id,
+                slot_date=consultation_date,
+                start_time_val=start_time,
+                end_time_val=end_time,
+                booked_by_student_profile_id=student_profile_id,
+            )
+
             # 5. Create in-app notification for the lecturer
             cursor.execute("""
                 SELECT lp.user_id, u.full_name as lecturer_name, u.fcm_token
@@ -666,6 +768,23 @@ def book_consultation():
     except Exception:
         current_app.logger.exception("Consultation booking failed")
         return error_response("Could not save the consultation booking", "SERVER_ERROR", 500)
+
+    # Notify any other waiting-list student whose offer was taken by a direct booking
+    for rev in reverted_waitlist_offers:
+        create_notification(
+            user_id=rev['student_user_id'],
+            title="Waiting List Offer Updated",
+            body=f"The offered slot on {rev['preferred_date']} was booked by another student. You remain at the front of the waiting list.",
+            notif_type="WAITING_LIST",
+            reference_id=rev['id'],
+            reference_type="waiting_list"
+        )
+        sse_manager.publish(
+            event_name="waiting_list.updated",
+            section="waiting_list",
+            entity_id=rev['id'],
+            data={"status": "WAITING"}
+        )
 
     # Send admin notifications only after the booking has committed.
     notify_admins(
@@ -782,10 +901,7 @@ def get_student_consultations():
             from flask import current_app
             myt = timezone(timedelta(hours=8))
             now_myt = datetime.now(myt)
-            try:
-                cutoff_hours = int(current_app.config.get('CANCEL_CUTOFF_HOURS', 2))
-            except Exception:
-                cutoff_hours = 2
+            cutoff_minutes = _get_cancel_cutoff_minutes()
 
             for c in consultations:
                 raw_status = c.get('status', 'PENDING')
@@ -809,7 +925,7 @@ def get_student_consultations():
                             time_str = time_str[:8]
                     consult_dt_naive = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M:%S")
                     consult_dt_myt = consult_dt_naive.replace(tzinfo=myt)
-                    cutoff_dt = consult_dt_myt - timedelta(hours=cutoff_hours)
+                    cutoff_dt = consult_dt_myt - timedelta(minutes=cutoff_minutes)
 
                     is_past = (now_myt >= consult_dt_myt)
                     is_past_cutoff = (now_myt >= cutoff_dt)
@@ -935,10 +1051,7 @@ def get_lecturer_consultations():
             from flask import current_app
             myt = timezone(timedelta(hours=8))
             now_myt = datetime.now(myt)
-            try:
-                cutoff_hours = int(current_app.config.get('CANCEL_CUTOFF_HOURS', 2))
-            except Exception:
-                cutoff_hours = 2
+            cutoff_minutes = _get_cancel_cutoff_minutes()
 
             for c in consultations:
                 raw_status = c.get('status', 'PENDING')
@@ -962,7 +1075,7 @@ def get_lecturer_consultations():
                             time_str = time_str[:8]
                     consult_dt_naive = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M:%S")
                     consult_dt_myt = consult_dt_naive.replace(tzinfo=myt)
-                    cutoff_dt = consult_dt_myt - timedelta(hours=cutoff_hours)
+                    cutoff_dt = consult_dt_myt - timedelta(minutes=cutoff_minutes)
 
                     is_past = (now_myt >= consult_dt_myt)
                     is_past_cutoff = (now_myt >= cutoff_dt)
@@ -1117,20 +1230,13 @@ def update_consultation_status(consultation_id):
                         WHERE lecturer_profile_id = %s AND slot_date = %s AND start_time = %s AND end_time = %s
                     """, (consultation['lecturer_profile_id'], consultation['consultation_date'], consultation['start_time'], consultation['end_time']))
 
-                cursor.execute("""
-                    SELECT wl.id, sp.user_id AS student_user_id
-                    FROM waiting_list wl
-                    JOIN student_profiles sp ON wl.student_profile_id = sp.id
-                    WHERE wl.lecturer_profile_id = %s
-                      AND wl.preferred_date = %s
-                      AND wl.status = 'WAITING'
-                    ORDER BY wl.queue_position ASC
-                    LIMIT 1
-                """, (consultation['lecturer_profile_id'], consultation['consultation_date']))
-                next_q = cursor.fetchone()
-                if next_q:
-                    cursor.execute("UPDATE waiting_list SET status = 'OFFERED' WHERE id = %s", (next_q['id'],))
-                    offered_waitlist_entry = next_q
+                offered_waitlist_entry = offer_slot_to_waiting_list(
+                    cursor,
+                    lecturer_profile_id=consultation['lecturer_profile_id'],
+                    slot_date=consultation['consultation_date'],
+                    start_time_val=consultation['start_time'],
+                    end_time_val=consultation['end_time'],
+                )
 
             # Send Notification to Student
             cursor.execute("""
@@ -1166,7 +1272,11 @@ def update_consultation_status(consultation_id):
         create_notification(
             user_id=offered_waitlist_entry['student_user_id'],
             title="Consultation Slot Available!",
-            body=f"A consultation slot on {consultation['consultation_date']} has opened up. Please review and accept your offer.",
+            body=(
+                f"A consultation slot on {offered_waitlist_entry['preferred_date']} "
+                f"({offered_waitlist_entry['offered_start_time'][:5]} - {offered_waitlist_entry['offered_end_time'][:5]}) "
+                f"has opened up. Please review and accept your offer."
+            ),
             notif_type="WAITING_LIST",
             reference_id=offered_waitlist_entry['id'],
             reference_type="waiting_list"
@@ -1175,7 +1285,7 @@ def update_consultation_status(consultation_id):
             event_name="waiting_list.updated",
             section="waiting_list",
             entity_id=offered_waitlist_entry['id'],
-            data={"status": "OFFERED"}
+            data={"status": "OFFERED", "preferred_date": offered_waitlist_entry['preferred_date']}
         )
 
     notify_admins(
@@ -1285,14 +1395,10 @@ def cancel_consultation(consultation_id):
                     consult_dt_naive = datetime.strptime(f"{date_part} {time_str[:8]}", "%Y-%m-%d %H:%M:%S")
                     consult_dt_myt = consult_dt_naive.replace(tzinfo=myt)
 
-                    # Fetch cutoff hours from config
-                    try:
-                        from flask import current_app
-                        cutoff_hours = int(current_app.config.get('CANCEL_CUTOFF_HOURS', 2))
-                    except Exception:
-                        cutoff_hours = int(os.getenv('CANCEL_CUTOFF_HOURS', 2))
+                    # Fetch cutoff minutes (default 120 = 2 hours)
+                    cutoff_minutes = _get_cancel_cutoff_minutes()
 
-                    cutoff_dt = consult_dt_myt - timedelta(hours=cutoff_hours)
+                    cutoff_dt = consult_dt_myt - timedelta(minutes=cutoff_minutes)
 
                     # If consultation has already started or ended
                     if now_myt >= consult_dt_myt:
@@ -1335,21 +1441,14 @@ def cancel_consultation(consultation_id):
                     WHERE lecturer_profile_id = %s AND slot_date = %s AND start_time = %s AND end_time = %s
                 """, (consultation['lecturer_profile_id'], consultation['consultation_date'], consultation['start_time'], consultation['end_time']))
 
-            # Check waiting list: offer the freed slot to the next queued student (matching lecturer & date)
-            cursor.execute("""
-                SELECT wl.id, wl.student_profile_id, sp.user_id AS student_user_id
-                FROM waiting_list wl
-                JOIN student_profiles sp ON wl.student_profile_id = sp.id
-                WHERE wl.lecturer_profile_id = %s
-                  AND wl.preferred_date = %s
-                  AND wl.status = 'WAITING'
-                ORDER BY wl.queue_position ASC
-                LIMIT 1
-            """, (consultation['lecturer_profile_id'], consultation['consultation_date']))
-            next_in_queue = cursor.fetchone()
-            if next_in_queue:
-                cursor.execute("UPDATE waiting_list SET status = 'OFFERED' WHERE id = %s", (next_in_queue['id'],))
-                cancel_offered_entry = next_in_queue
+            # Check waiting list: offer the freed slot (with its exact time window) to the best conflict-free queued student
+            cancel_offered_entry = offer_slot_to_waiting_list(
+                cursor,
+                lecturer_profile_id=consultation['lecturer_profile_id'],
+                slot_date=consultation['consultation_date'],
+                start_time_val=consultation['start_time'],
+                end_time_val=consultation['end_time'],
+            )
 
             # Notify the other party (or both if cancelled by ADMIN)
             notify_targets = (
@@ -1388,7 +1487,11 @@ def cancel_consultation(consultation_id):
         create_notification(
             user_id=cancel_offered_entry['student_user_id'],
             title="Consultation Slot Available!",
-            body=f"A consultation slot on {consultation['consultation_date']} has opened up. Please review and accept your offer.",
+            body=(
+                f"A consultation slot on {cancel_offered_entry['preferred_date']} "
+                f"({cancel_offered_entry['offered_start_time'][:5]} - {cancel_offered_entry['offered_end_time'][:5]}) "
+                f"has opened up. Please review and accept your offer."
+            ),
             notif_type="WAITING_LIST",
             reference_id=cancel_offered_entry['id'],
             reference_type="waiting_list"
@@ -1397,7 +1500,7 @@ def cancel_consultation(consultation_id):
             event_name="waiting_list.updated",
             section="waiting_list",
             entity_id=cancel_offered_entry['id'],
-            data={"status": "OFFERED"}
+            data={"status": "OFFERED", "preferred_date": cancel_offered_entry['preferred_date']}
         )
 
     # Notify Administrators of cancellation

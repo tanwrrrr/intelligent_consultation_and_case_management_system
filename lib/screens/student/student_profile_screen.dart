@@ -171,9 +171,32 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> with Automa
     super.dispose();
   }
 
+  Future<void> _saveAcademicInterestsOnly() async {
+    final profileProvider = Provider.of<ProfileProvider>(context, listen: false);
+    final interestsStr = _selectedInterests.join(', ');
+    final success = await profileProvider.updateStudentProfile({
+      'academic_interests': interestsStr,
+    });
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            success
+                ? 'Academic interests updated (${_selectedInterests.length} selected)'
+                : 'Failed to save academic interests',
+          ),
+          backgroundColor: success ? AppColors.success : AppColors.error,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
   void _openInterestsPicker() {
     final searchCtrl = TextEditingController();
     String selectedDomain = 'All';
+    final initialSnapshot = Set<String>.from(_selectedInterests);
 
     showModalBottomSheet(
       context: context,
@@ -329,7 +352,14 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> with Automa
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: () => Navigator.pop(modalCtx),
+                    onPressed: () {
+                      Navigator.pop(modalCtx);
+                      final changed = _selectedInterests.length != initialSnapshot.length ||
+                          !_selectedInterests.containsAll(initialSnapshot);
+                      if (changed) {
+                        _saveAcademicInterestsOnly();
+                      }
+                    },
                     child: Text('Done (${_selectedInterests.length} selected)'),
                   ),
                 ),
@@ -342,7 +372,17 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> with Automa
   }
 
   Future<void> _saveProfile() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please fix the highlighted profile fields before saving.'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+      return;
+    }
 
     final rawPhone = _phoneController.text.trim();
     String? normalizedPhone;
@@ -350,6 +390,14 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> with Automa
       normalizedPhone = normalizeMalaysianPhone(rawPhone);
       if (!isValidMalaysianPhone(normalizedPhone)) {
         setState(() => _phoneError = 'Enter a valid Malaysian mobile number (e.g. 128889999)');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please enter a valid Malaysian mobile number before saving.'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
         return;
       }
     }
@@ -574,6 +622,28 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> with Automa
                                     ),
                                   ),
                                 ),
+                                if (_selectedInterests.isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: _selectedInterests.map((interest) {
+                                      return InputChip(
+                                        label: Text(
+                                          interest,
+                                          style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF)),
+                                        ),
+                                        backgroundColor: const Color(0xFFEFF6FF),
+                                        side: const BorderSide(color: Color(0xFFBFDBFE)),
+                                        deleteIconColor: const Color(0xFF2563EB),
+                                        onDeleted: () {
+                                          setState(() => _selectedInterests.remove(interest));
+                                          _saveAcademicInterestsOnly();
+                                        },
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
 
                                 const SizedBox(height: 24),
 

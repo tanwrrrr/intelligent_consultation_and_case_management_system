@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/network/api_exception.dart';
 import '../../core/validators/app_validators.dart';
 import '../../models/user_model.dart';
 import '../../providers/auth_provider.dart';
@@ -109,7 +110,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         setState(() => _isCheckingEligibility = false);
         _showEligibilityDialog(
           title: 'Not Eligible for Sign Up',
-          message: e.toString().replaceAll('Exception: ', ''),
+          message: e is ApiException
+              ? e.userFriendlyMessage
+              : 'Unable to verify your email right now. Please try again.',
           isError: true,
         );
       }

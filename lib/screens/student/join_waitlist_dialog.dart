@@ -55,10 +55,27 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
     return filtered.isNotEmpty ? filtered : allCategories;
   }
 
+  void _adjustTimeForDate(DateTime date) {
+    final now = DateTime.now();
+    final isToday = date.year == now.year && date.month == now.month && date.day == now.day;
+    if (!isToday) return;
+
+    final nowMinutes = now.hour * 60 + now.minute;
+    final startMinutes = _startTime.hour * 60 + _startTime.minute;
+    if (startMinutes <= nowMinutes) {
+      // Round up to next 15-min interval + 15 mins buffer (clamped to 23:00 max)
+      final nextStart = (((nowMinutes + 15) ~/ 15) * 15).clamp(0, 23 * 60);
+      final nextEnd = (nextStart + 60).clamp(nextStart + 15, 23 * 60 + 55);
+      _startTime = TimeOfDay(hour: nextStart ~/ 60, minute: nextStart % 60);
+      _endTime = TimeOfDay(hour: nextEnd ~/ 60, minute: nextEnd % 60);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _selectedDate = widget.initialDate ?? DateTime.now().add(const Duration(days: 1));
+    _adjustTimeForDate(_selectedDate!);
     _selectedCategoryId = widget.initialCategoryId;
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -102,6 +119,24 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
     if (endMinutes <= startMinutes) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('End time must be strictly after start time'), backgroundColor: AppColors.warning),
+      );
+      return;
+    }
+
+    final now = DateTime.now();
+    final selectedStartDt = DateTime(
+      _selectedDate!.year,
+      _selectedDate!.month,
+      _selectedDate!.day,
+      _startTime.hour,
+      _startTime.minute,
+    );
+    if (!selectedStartDt.isAfter(now)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select a future start time for today.'),
+          backgroundColor: AppColors.warning,
+        ),
       );
       return;
     }
@@ -185,13 +220,23 @@ class _JoinWaitlistDialogState extends State<JoinWaitlistDialog> {
                 const SizedBox(height: 6),
                 InkWell(
                   onTap: () async {
+                    final now = DateTime.now();
+                    final today = DateTime(now.year, now.month, now.day);
+                    final initial = (_selectedDate != null && !_selectedDate!.isBefore(today))
+                        ? _selectedDate!
+                        : today;
                     final picked = await showDatePicker(
                       context: context,
-                      initialDate: _selectedDate ?? DateTime.now().add(const Duration(days: 1)),
-                      firstDate: DateTime.now(),
-                      lastDate: DateTime.now().add(const Duration(days: 60)),
+                      initialDate: initial,
+                      firstDate: today,
+                      lastDate: today.add(const Duration(days: 60)),
                     );
-                    if (picked != null) setState(() => _selectedDate = picked);
+                    if (picked != null) {
+                      setState(() {
+                        _selectedDate = picked;
+                        _adjustTimeForDate(picked);
+                      });
+                    }
                   },
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

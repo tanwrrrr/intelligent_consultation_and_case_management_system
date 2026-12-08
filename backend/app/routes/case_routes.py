@@ -139,7 +139,6 @@ def create_case():
                 if not cursor.fetchone():
                     return error_response("Initial consultation not found or not owned by you", "FORBIDDEN", 403)
 
-            # Generate case number in sequential CAS00001 format (MAX(id)+1 prevents collision after deletions)
             cursor.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM consultation_cases")
             row = cursor.fetchone()
             seq = (row['max_id'] if row else 0) + 1
@@ -156,7 +155,6 @@ def create_case():
             ))
             case_id = cursor.lastrowid
 
-            # Notify student (in-app + FCM push)
             cursor.execute("SELECT user_id FROM student_profiles WHERE id = %s", (student_profile_id,))
             stu_row = cursor.fetchone()
             if stu_row:
@@ -169,7 +167,6 @@ def create_case():
                     reference_type="case"
                 )
 
-            # Notify Administrators of new case
             notify_admins(
                 title="New Consultation Case",
                 body=f"Lecturer {g.current_user.get('full_name')} opened Case {case_number}: '{title}'.",
@@ -178,7 +175,6 @@ def create_case():
                 reference_type="case"
             )
 
-            # Publish real-time event to Admin Dashboard after successful commit
             sse_manager.publish(
                 event_name="case.created",
                 section="cases",
@@ -485,7 +481,6 @@ def update_case_status(case_id):
                 params
             )
 
-            # Persist progress_percentage if provided or forced by RESOLVED/CLOSED
             pct = None
             if new_status in ('RESOLVED', 'CLOSED'):
                 pct = 100
@@ -517,7 +512,6 @@ def update_case_status(case_id):
                         (case_id, lp['id'], "Case Progress Update", note_text, pct)
                     )
 
-            # Notify student of status change (in-app + FCM push)
             status_label = new_status.replace('_', ' ').title()
             create_notification(
                 user_id=case['student_user_id'],
@@ -530,16 +524,15 @@ def update_case_status(case_id):
                 reference_type="case"
             )
 
-            # Notify Administrators of case status update
             notify_admins(
                 title="Case Status Updated",
-                body=f"Case {case['case_number']} ('{case['title']}') was updated to {new_status}." + (f" Resolution: {resolution_summary}" if resolution_summary else ""),
+                body=f"Case {case['case_number']} ('{case['title']}') was updated to {new_status}." + 
+                (f" Resolution: {resolution_summary}" if resolution_summary else ""),
                 notif_type="CASE",
                 reference_id=case_id,
                 reference_type="case"
             )
 
-            # Publish real-time event to Admin Dashboard after successful commit
             sse_manager.publish(
                 event_name="case.updated",
                 section="cases",

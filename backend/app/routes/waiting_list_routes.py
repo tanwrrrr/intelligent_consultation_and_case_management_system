@@ -5,6 +5,14 @@ from app.middlewares.auth_middleware import token_required, require_roles
 from app.services.booking_service import check_booking_conflict
 from app.services.sse_service import sse_manager
 from app.services.notification_service import create_notification, notify_admins
+from app.services.waiting_list_service import (
+    MYT,
+    now_myt,
+    format_time_str,
+    expire_past_waiting_list,
+    resequence_waiting_queue,
+    offer_slot_to_waiting_list,
+)
 
 waiting_list_bp = Blueprint('waiting_list', __name__, url_prefix='/api/waiting-list')
 
@@ -41,7 +49,7 @@ MOCK_WAITING_LIST = [
 @require_roles('STUDENT')
 def join_waiting_list():
     """
-    Student joins the waiting list for a lecturer and date when slots are full.
+    Student joins the waiting list for a lecturer, date, and preferred time window when slots are full.
     """
     user_id = g.current_user['id']
     data = request.get_json() or {}
@@ -60,7 +68,7 @@ def join_waiting_list():
             400
         )
 
-    from datetime import date as dt_date, time as dt_time, datetime as dt_datetime, timezone, timedelta
+    from datetime import date as dt_date, time as dt_time
     try:
         pref_d = dt_date.fromisoformat(str(preferred_date)[:10])
         s_parts = str(preferred_time_start).strip().split(':')
@@ -69,10 +77,13 @@ def join_waiting_list():
         e_t = dt_time(int(e_parts[0]), int(e_parts[1]), int(e_parts[2]) if len(e_parts) > 2 else 0)
         if s_t >= e_t:
             return error_response("Preferred start time must be earlier than end time.", "INVALID_TIME_RANGE", 400)
-        myt = timezone(timedelta(hours=8))
-        now_myt = dt_datetime.now(myt)
-        if pref_d < now_myt.date() or (pref_d == now_myt.date() and e_t <= now_myt.time()):
-            return error_response("Cannot join waiting list for a date or time that has already passed.", "PAST_DATE_NOT_ALLOWED", 400)
+        cur_myt = now_myt()
+        if pref_d < cur_myt.date() or (pref_d == cur_myt.date() and s_t <= cur_myt.time()):
+            return error_response(
+                "Cannot join waiting list for a date or start time that has already passed.",
+                "PAST_DATE_NOT_ALLOWED",
+                400,
+            )
         preferred_date = pref_d.isoformat()
         preferred_time_start = s_t.isoformat()
         preferred_time_end = e_t.isoformat()
@@ -97,8 +108,12 @@ def join_waiting_list():
             status_code=201
         )
 
+    lec_row = None
     try:
         with get_db_cursor(commit=True) as cursor:
+            # 0. Expire any past waiting list entries first so stale rows from earlier today never block re-joining
+            expire_past_waiting_list(cursor)
+
             # 1. Get student_profile_id
             cursor.execute("SELECT id FROM student_profiles WHERE user_id = %s", (user_id,))
             student_row = cursor.fetchone()
@@ -106,15 +121,49 @@ def join_waiting_list():
                 return error_response("Student profile not found", "NOT_FOUND", 404)
             student_profile_id = student_row['id']
 
-            # 2. Check if already waiting/offered for same lecturer & date
+            # 2. Check if already waiting/offered for same lecturer on overlapping time window
             cursor.execute("""
-                SELECT id FROM waiting_list
-                WHERE student_profile_id = %s AND lecturer_profile_id = %s AND preferred_date = %s AND status IN ('WAITING', 'OFFERED')
-            """, (student_profile_id, lecturer_profile_id, preferred_date))
-            if cursor.fetchone():
-                return error_response("You already have an active waiting list request for this lecturer on this date", "CONFLICT", 409)
+                SELECT id, preferred_time_start, preferred_time_end, status
+                FROM waiting_list
+                WHERE student_profile_id = %s
+                  AND lecturer_profile_id = %s
+                  AND preferred_date = %s
+                  AND status IN ('WAITING', 'OFFERED')
+                  AND preferred_time_start < %s AND preferred_time_end > %s
+                LIMIT 1
+            """, (student_profile_id, lecturer_profile_id, preferred_date, preferred_time_end, preferred_time_start))
+            existing_wl = cursor.fetchone()
+            if existing_wl:
+                ex_s = format_time_str(existing_wl['preferred_time_start'])[:5]
+                ex_e = format_time_str(existing_wl['preferred_time_end'])[:5]
+                return error_response(
+                    f"You already have an active waiting list request ({ex_s} - {ex_e}) for this lecturer that overlaps with the selected time.",
+                    "CONFLICT",
+                    409,
+                )
 
-            # 3. Calculate queue position
+            # 3. Check if the student already has a PENDING/APPROVED consultation overlapping this time window
+            cursor.execute("""
+                SELECT id, start_time, end_time, status
+                FROM consultations
+                WHERE student_profile_id = %s
+                  AND consultation_date = %s
+                  AND status IN ('PENDING', 'APPROVED')
+                  AND start_time < %s AND end_time > %s
+                LIMIT 1
+            """, (student_profile_id, preferred_date, preferred_time_end, preferred_time_start))
+            stu_conflict = cursor.fetchone()
+            if stu_conflict:
+                cs = format_time_str(stu_conflict['start_time'])[:5]
+                ce = format_time_str(stu_conflict['end_time'])[:5]
+                return error_response(
+                    f"You already have a {stu_conflict['status'].lower()} consultation scheduled from {cs} to {ce} on {preferred_date}.",
+                    "SCHEDULE_CONFLICT",
+                    409,
+                )
+
+            # 4. Calculate clean contiguous queue position
+            resequence_waiting_queue(cursor, lecturer_profile_id, preferred_date)
             cursor.execute("""
                 SELECT COALESCE(MAX(queue_position), 0) + 1 AS next_pos
                 FROM waiting_list
@@ -122,7 +171,7 @@ def join_waiting_list():
             """, (lecturer_profile_id, preferred_date))
             next_pos = cursor.fetchone()['next_pos']
 
-            # 4. Insert waiting list record
+            # 5. Insert waiting list record
             cursor.execute("""
                 INSERT INTO waiting_list (
                     student_profile_id, lecturer_profile_id, preferred_date,
@@ -131,7 +180,7 @@ def join_waiting_list():
             """, (student_profile_id, lecturer_profile_id, preferred_date, preferred_time_start, preferred_time_end, category_id, reason, next_pos))
             waitlist_id = cursor.lastrowid
 
-            # 5. Notify lecturer of queue request
+            # 6. Fetch lecturer user_id for notification after commit
             cursor.execute("""
                 SELECT lp.user_id, u.full_name
                 FROM lecturer_profiles lp
@@ -139,45 +188,45 @@ def join_waiting_list():
                 WHERE lp.id = %s
             """, (lecturer_profile_id,))
             lec_row = cursor.fetchone()
-
-            if lec_row:
-                create_notification(
-                    user_id=lec_row['user_id'],
-                    title="New Student on Waiting List",
-                    body=f"{g.current_user['full_name']} joined waiting list (Position #{next_pos}) for {preferred_date}.",
-                    notif_type="WAITING_LIST",
-                    reference_id=waitlist_id,
-                    reference_type="waiting_list"
-                )
-
-            # Publish real-time event to Admin Dashboard after successful commit
-            sse_manager.publish(
-                event_name="waiting_list.updated",
-                section="waiting_list",
-                entity_id=waitlist_id,
-                data={
-                    "status": "WAITING",
-                    "queue_position": next_pos,
-                    "preferred_date": str(preferred_date)
-                }
-            )
-
-            return success_response(
-                data={
-                    "id": waitlist_id,
-                    "student_profile_id": student_profile_id,
-                    "lecturer_profile_id": lecturer_profile_id,
-                    "preferred_date": preferred_date,
-                    "preferred_time_start": preferred_time_start,
-                    "preferred_time_end": preferred_time_end,
-                    "status": "WAITING",
-                    "queue_position": next_pos
-                },
-                message=f"Joined waiting list! You are position #{next_pos} in queue.",
-                status_code=201
-            )
     except Exception as e:
         return error_response(f"Database error: {str(e)}", "SERVER_ERROR", 500)
+
+    # Notify lecturer (in-app + FCM push) & Admin SSE after commit
+    if lec_row:
+        create_notification(
+            user_id=lec_row['user_id'],
+            title="New Student on Waiting List",
+            body=f"{g.current_user['full_name']} joined waiting list (Position #{next_pos}) for {preferred_date} ({preferred_time_start[:5]} - {preferred_time_end[:5]}).",
+            notif_type="WAITING_LIST",
+            reference_id=waitlist_id,
+            reference_type="waiting_list"
+        )
+
+    sse_manager.publish(
+        event_name="waiting_list.updated",
+        section="waiting_list",
+        entity_id=waitlist_id,
+        data={
+            "status": "WAITING",
+            "queue_position": next_pos,
+            "preferred_date": str(preferred_date)
+        }
+    )
+
+    return success_response(
+        data={
+            "id": waitlist_id,
+            "student_profile_id": student_profile_id,
+            "lecturer_profile_id": lecturer_profile_id,
+            "preferred_date": preferred_date,
+            "preferred_time_start": preferred_time_start,
+            "preferred_time_end": preferred_time_end,
+            "status": "WAITING",
+            "queue_position": next_pos
+        },
+        message=f"Joined waiting list! You are position #{next_pos} in queue.",
+        status_code=201
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +237,7 @@ def join_waiting_list():
 def list_waiting_list():
     """
     Lists waiting list entries. Students see their own; Lecturers see requests for their slots.
+    Active OFFERED & WAITING entries are prioritized at the top.
     """
     user_id = g.current_user['id']
     role = g.current_role or g.current_user.get('role_name')
@@ -198,23 +248,9 @@ def list_waiting_list():
 
     try:
         with get_db_cursor(commit=True) as cursor:
-            # Lazy expiry: Auto-expire any past waiting list entries in Asia/Kuala_Lumpur
-            # timezone helper
-            from datetime import datetime, timezone, timedelta
-            myt = timezone(timedelta(hours=8))
-            now_myt = datetime.now(myt)
-            today_date = now_myt.date()
-            current_time = now_myt.time()
+            # Lazy expiry + queue re-sequencing in MYT (UTC+8)
+            expire_past_waiting_list(cursor)
 
-            cursor.execute('''
-                UPDATE waiting_list
-                SET status = 'EXPIRED'
-                WHERE status IN ('WAITING', 'OFFERED')
-                  AND (
-                      preferred_date < %s
-                      OR (preferred_date = %s AND preferred_time_end <= %s)
-                  )
-            ''', (today_date, today_date, current_time))
             if role == 'STUDENT':
                 query = """
                     SELECT wl.id, wl.student_profile_id, wl.lecturer_profile_id,
@@ -228,7 +264,8 @@ def list_waiting_list():
                     JOIN users u_lec ON lp.user_id = u_lec.id
                     LEFT JOIN categories c ON wl.category_id = c.id
                     WHERE sp.user_id = %s
-                    ORDER BY wl.created_at DESC
+                    ORDER BY FIELD(wl.status, 'OFFERED', 'WAITING', 'ACCEPTED', 'REMOVED', 'EXPIRED'),
+                             wl.preferred_date ASC, wl.created_at DESC
                 """
                 params = (user_id,)
             elif role == 'LECTURER':
@@ -244,10 +281,11 @@ def list_waiting_list():
                     JOIN users u_stu ON sp.user_id = u_stu.id
                     LEFT JOIN categories c ON wl.category_id = c.id
                     WHERE lp.user_id = %s
-                    ORDER BY wl.preferred_date ASC, wl.queue_position ASC
+                    ORDER BY FIELD(wl.status, 'OFFERED', 'WAITING', 'ACCEPTED', 'REMOVED', 'EXPIRED'),
+                             wl.preferred_date ASC, wl.queue_position ASC
                 """
                 params = (user_id,)
-            else: # ADMIN
+            else:  # ADMIN
                 query = """
                     SELECT wl.id, wl.student_profile_id, wl.lecturer_profile_id,
                            wl.preferred_date, wl.preferred_time_start, wl.preferred_time_end,
@@ -280,6 +318,7 @@ def list_waiting_list():
 def cancel_waiting_list(waitlist_id):
     """
     Student leaves/cancels their waiting list position.
+    If the entry is currently OFFERED, gracefully declines it and forwards the offer to the next eligible student.
     """
     user_id = g.current_user['id']
 
@@ -287,14 +326,20 @@ def cancel_waiting_list(waitlist_id):
     if not db_connected:
         return success_response(message="Removed from waiting list (dev mode)")
 
+    next_offered = None
     try:
         with get_db_cursor(commit=True) as cursor:
+            expire_past_waiting_list(cursor)
+
             # Verify ownership
             cursor.execute("""
-                SELECT wl.id, wl.lecturer_profile_id, wl.preferred_date, wl.queue_position, wl.status
+                SELECT wl.id, wl.lecturer_profile_id, wl.preferred_date,
+                       wl.preferred_time_start, wl.preferred_time_end,
+                       wl.queue_position, wl.status
                 FROM waiting_list wl
                 JOIN student_profiles sp ON wl.student_profile_id = sp.id
                 WHERE wl.id = %s AND sp.user_id = %s
+                FOR UPDATE
             """, (waitlist_id, user_id))
             item = cursor.fetchone()
 
@@ -304,55 +349,85 @@ def cancel_waiting_list(waitlist_id):
             if item['status'] == 'EXPIRED':
                 return error_response("Cannot leave queue for an expired consultation time.", "INVALID_STATE", 400)
 
-            if item['status'] != 'WAITING':
+            if item['status'] not in ('WAITING', 'OFFERED'):
                 return error_response(f"Cannot leave queue with status {item['status']}.", "INVALID_STATE", 400)
+
+            was_offered = (item['status'] == 'OFFERED')
 
             # Update status to REMOVED
             cursor.execute("UPDATE waiting_list SET status = 'REMOVED' WHERE id = %s", (waitlist_id,))
 
-            # Adjust subsequent queue positions
-            cursor.execute("""
-                UPDATE waiting_list
-                SET queue_position = queue_position - 1
-                WHERE lecturer_profile_id = %s
-                  AND preferred_date = %s
-                  AND status = 'WAITING'
-                  AND queue_position > %s
-            """, (item['lecturer_profile_id'], item['preferred_date'], item['queue_position']))
+            # Re-sequence remaining WAITING queue cleanly
+            resequence_waiting_queue(cursor, item['lecturer_profile_id'], item['preferred_date'])
 
-            # Publish real-time event to Admin Dashboard after successful commit
-            sse_manager.publish(
-                event_name="waiting_list.updated",
-                section="waiting_list",
-                entity_id=waitlist_id,
-                data={"status": "REMOVED"}
-            )
-
-            return success_response(message="Removed from waiting list successfully")
+            # If this was an OFFERED slot, pass the exact slot offer to the next eligible student
+            if was_offered:
+                next_offered = offer_slot_to_waiting_list(
+                    cursor,
+                    lecturer_profile_id=item['lecturer_profile_id'],
+                    slot_date=item['preferred_date'],
+                    start_time_val=item['preferred_time_start'],
+                    end_time_val=item['preferred_time_end'],
+                    exclude_waitlist_id=waitlist_id,
+                )
     except Exception as e:
         return error_response(f"Database error: {str(e)}", "SERVER_ERROR", 500)
 
+    # Notify next student if offer was forwarded + publish SSE after commit
+    sse_manager.publish(
+        event_name="waiting_list.updated",
+        section="waiting_list",
+        entity_id=waitlist_id,
+        data={"status": "REMOVED"}
+    )
+    if next_offered:
+        create_notification(
+            user_id=next_offered['student_user_id'],
+            title="Consultation Slot Available!",
+            body=(
+                f"A consultation slot on {next_offered['preferred_date']} "
+                f"({next_offered['offered_start_time'][:5]} - {next_offered['offered_end_time'][:5]}) "
+                f"has opened up. Please review and accept your offer."
+            ),
+            notif_type="WAITING_LIST",
+            reference_id=next_offered['id'],
+            reference_type="waiting_list"
+        )
+        sse_manager.publish(
+            event_name="waiting_list.updated",
+            section="waiting_list",
+            entity_id=next_offered['id'],
+            data={"status": "OFFERED", "preferred_date": next_offered['preferred_date']}
+        )
+
+    return success_response(message="Removed from waiting list successfully")
+
 
 # ---------------------------------------------------------------------------
-# 4. ACCEPT OFFERED SLOT (Student Only)
+# 4. DECLINE OFFERED SLOT (Student Only)
 # ---------------------------------------------------------------------------
 @waiting_list_bp.route('/<int:waitlist_id>/decline', methods=['POST'])
 @token_required
 @require_roles('STUDENT')
 def decline_offered_slot(waitlist_id):
-    """Student declines an offered slot -> marks REMOVED and notifies next in queue."""
+    """Student declines an offered slot -> marks REMOVED and offers the exact slot to the next eligible student."""
     user_id = g.current_user['id']
     db_connected, _ = check_db_connection()
     if not db_connected:
         return success_response(message="Offer declined (dev mode)")
 
+    next_offered = None
     try:
         with get_db_cursor(commit=True) as cursor:
+            expire_past_waiting_list(cursor)
+
             cursor.execute("""
-                SELECT wl.id, wl.lecturer_profile_id, wl.preferred_date
+                SELECT wl.id, wl.lecturer_profile_id, wl.preferred_date,
+                       wl.preferred_time_start, wl.preferred_time_end
                 FROM waiting_list wl
                 JOIN student_profiles sp ON wl.student_profile_id = sp.id
                 WHERE wl.id = %s AND sp.user_id = %s AND wl.status = 'OFFERED'
+                FOR UPDATE
             """, (waitlist_id, user_id))
             offer = cursor.fetchone()
             if not offer:
@@ -365,32 +440,51 @@ def decline_offered_slot(waitlist_id):
             if cursor.rowcount == 0:
                 return error_response("Offered slot is no longer active", "INVALID_STATE", 409)
 
-            cursor.execute("""
-                SELECT wl.id, sp.user_id AS student_user_id
-                FROM waiting_list wl
-                JOIN student_profiles sp ON wl.student_profile_id = sp.id
-                WHERE wl.lecturer_profile_id = %s
-                  AND wl.preferred_date = %s
-                  AND wl.status = 'WAITING'
-                ORDER BY wl.queue_position ASC
-                LIMIT 1
-            """, (offer['lecturer_profile_id'], offer['preferred_date']))
-            next_student = cursor.fetchone()
-            if next_student:
-                cursor.execute("UPDATE waiting_list SET status = 'OFFERED' WHERE id = %s", (next_student['id'],))
-                create_notification(
-                    user_id=next_student['student_user_id'],
-                    title="Consultation Slot Available!",
-                    body=f"A consultation slot on {offer['preferred_date']} has opened up. Please review and accept your offer.",
-                    notif_type="WAITING_LIST",
-                    reference_id=next_student['id'],
-                    reference_type="waiting_list"
-                )
-            return success_response(message="Offer declined successfully.")
+            resequence_waiting_queue(cursor, offer['lecturer_profile_id'], offer['preferred_date'])
+
+            next_offered = offer_slot_to_waiting_list(
+                cursor,
+                lecturer_profile_id=offer['lecturer_profile_id'],
+                slot_date=offer['preferred_date'],
+                start_time_val=offer['preferred_time_start'],
+                end_time_val=offer['preferred_time_end'],
+                exclude_waitlist_id=waitlist_id,
+            )
     except Exception as e:
         return error_response(f"Database error: {str(e)}", "SERVER_ERROR", 500)
 
+    sse_manager.publish(
+        event_name="waiting_list.updated",
+        section="waiting_list",
+        entity_id=waitlist_id,
+        data={"status": "REMOVED"}
+    )
+    if next_offered:
+        create_notification(
+            user_id=next_offered['student_user_id'],
+            title="Consultation Slot Available!",
+            body=(
+                f"A consultation slot on {next_offered['preferred_date']} "
+                f"({next_offered['offered_start_time'][:5]} - {next_offered['offered_end_time'][:5]}) "
+                f"has opened up. Please review and accept your offer."
+            ),
+            notif_type="WAITING_LIST",
+            reference_id=next_offered['id'],
+            reference_type="waiting_list"
+        )
+        sse_manager.publish(
+            event_name="waiting_list.updated",
+            section="waiting_list",
+            entity_id=next_offered['id'],
+            data={"status": "OFFERED", "preferred_date": next_offered['preferred_date']}
+        )
 
+    return success_response(message="Offer declined successfully.")
+
+
+# ---------------------------------------------------------------------------
+# 5. ACCEPT OFFERED SLOT (Student Only)
+# ---------------------------------------------------------------------------
 @waiting_list_bp.route('/<int:waitlist_id>/accept', methods=['POST'])
 @token_required
 @require_roles('STUDENT')
@@ -399,7 +493,7 @@ def accept_offered_slot(waitlist_id=None):
     Student accepts an offered slot from the waiting list -> creates a confirmed booking,
     links & marks the matching consultation_slot unavailable, and notifies the lecturer + admin.
     """
-    from datetime import datetime as dt_datetime, timezone, timedelta
+    from datetime import datetime as dt_datetime
 
     user_id = g.current_user['id']
     data = request.get_json() or {}
@@ -429,18 +523,15 @@ def accept_offered_slot(waitlist_id=None):
             return error_response("Offered waiting list slot not found or expired", "NOT_FOUND", 404)
 
         # Verify offered slot has not expired in Malaysia Time (UTC+8)
-        myt = timezone(timedelta(hours=8))
-        now_myt = dt_datetime.now(myt)
+        cur_myt = now_myt()
         offer_date_str = str(offer['preferred_date'])[:10]
-        end_t_str = str(offer['preferred_time_end'])
-        if hasattr(offer['preferred_time_end'], 'total_seconds'):
-            tot = int(offer['preferred_time_end'].total_seconds())
-            h, rem = divmod(tot, 3600)
-            end_t_str = f"{h:02d}:{rem // 60:02d}:{rem % 60:02d}"
-        offer_end_dt = dt_datetime.strptime(f"{offer_date_str} {end_t_str[:8]}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=myt)
-        if now_myt >= offer_end_dt:
+        start_t_str = format_time_str(offer['preferred_time_start'])
+        end_t_str = format_time_str(offer['preferred_time_end'])
+        offer_end_dt = dt_datetime.strptime(f"{offer_date_str} {end_t_str[:8]}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=MYT)
+        if cur_myt >= offer_end_dt:
             with get_db_cursor(commit=True) as cursor:
                 cursor.execute("UPDATE waiting_list SET status = 'EXPIRED' WHERE id = %s", (waitlist_id,))
+                resequence_waiting_queue(cursor, offer['lecturer_profile_id'], offer_date_str)
             return error_response("This waiting list offer has expired.", "OFFER_EXPIRED", 400)
 
         with get_db_cursor(commit=True) as cursor:
@@ -464,7 +555,7 @@ def accept_offered_slot(waitlist_id=None):
 
             has_conflict, reason = check_booking_conflict(
                 cursor, offer['lecturer_profile_id'], offer['student_profile_id'],
-                offer['preferred_date'], offer['preferred_time_start'], offer['preferred_time_end'],
+                offer_date_str, start_t_str, end_t_str,
             )
             if has_conflict:
                 return error_response(reason, "SCHEDULE_CONFLICT", 409)
@@ -479,7 +570,7 @@ def accept_offered_slot(waitlist_id=None):
                 ORDER BY start_time ASC
                 LIMIT 1
                 FOR UPDATE
-            """, (offer['lecturer_profile_id'], offer['preferred_date'], offer['preferred_time_end'], offer['preferred_time_start']))
+            """, (offer['lecturer_profile_id'], offer_date_str, end_t_str, start_t_str))
             matched_slot = cursor.fetchone()
             matched_slot_id = matched_slot['id'] if matched_slot else None
 
@@ -492,8 +583,8 @@ def accept_offered_slot(waitlist_id=None):
                     start_time, end_time, category_id, title, description, mode, meeting_link_or_venue, status
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'PHYSICAL', %s, 'APPROVED')
             """, (
-                offer['student_profile_id'], offer['lecturer_profile_id'], matched_slot_id, offer['preferred_date'],
-                offer['preferred_time_start'], offer['preferred_time_end'], offer['category_id'],
+                offer['student_profile_id'], offer['lecturer_profile_id'], matched_slot_id, offer_date_str,
+                start_t_str, end_t_str, offer['category_id'],
                 "Consultation (Claimed from Waiting List)", offer['reason'], venue
             ))
             consult_id = cursor.lastrowid
@@ -501,8 +592,9 @@ def accept_offered_slot(waitlist_id=None):
             if matched_slot_id:
                 cursor.execute("UPDATE consultation_slots SET is_available = FALSE WHERE id = %s", (matched_slot_id,))
 
-            # Update waiting list status
+            # Update waiting list status & re-sequence remaining queue
             cursor.execute("UPDATE waiting_list SET status = 'ACCEPTED' WHERE id = %s", (waitlist_id,))
+            resequence_waiting_queue(cursor, offer['lecturer_profile_id'], offer_date_str)
     except Exception as e:
         return error_response(f"Database error: {str(e)}", "SERVER_ERROR", 500)
 
@@ -511,14 +603,14 @@ def accept_offered_slot(waitlist_id=None):
     create_notification(
         user_id=offer['lecturer_user_id'],
         title="Waiting List Slot Claimed",
-        body=f"{student_name} accepted the offered consultation slot on {offer_date_str} ({offer['preferred_time_start']} - {offer['preferred_time_end']}).",
+        body=f"{student_name} accepted the offered consultation slot on {offer_date_str} ({start_t_str[:5]} - {end_t_str[:5]}).",
         notif_type="BOOKING",
         reference_id=consult_id,
         reference_type="consultation"
     )
     notify_admins(
         title="Waiting List Slot Claimed",
-        body=f"{student_name} claimed a waiting list slot on {offer_date_str}.",
+        body=f"{student_name} claimed a waiting list slot on {offer_date_str} ({start_t_str[:5]} - {end_t_str[:5]}).",
         notif_type="WAITING_LIST",
         reference_id=consult_id,
         reference_type="consultation"

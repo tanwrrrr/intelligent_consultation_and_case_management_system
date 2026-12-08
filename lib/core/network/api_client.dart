@@ -110,7 +110,7 @@ class ApiClient {
         return get(endpoint, queryParams: queryParams, headers: headers, isRetry: true);
       }
       throw ApiException(
-        message: 'Unable to connect to the server. Please verify the backend is running.',
+        message: 'Unable to connect to the server. Please check your internet connection and try again.',
         code: 'SERVER_UNAVAILABLE',
         statusCode: 503,
       );
@@ -125,7 +125,7 @@ class ApiClient {
           return get(endpoint, queryParams: queryParams, headers: headers, isRetry: true);
         }
         throw ApiException(
-          message: 'Unable to connect to the server. Please verify the backend is running.',
+          message: 'Unable to connect to the server. Please check your internet connection and try again.',
           code: 'SERVER_UNAVAILABLE',
           statusCode: 503,
         );
@@ -137,23 +137,84 @@ class ApiClient {
     }
   }
 
-  /// Downloads binary content (e.g. .xlsx, .csv) and returns raw bytes.
+  /// Downloads binary content (e.g. images, .pdf, .xlsx, .csv) and returns raw bytes.
+  /// Supports automatic 401 Firebase token refresh and retry once.
   Future<List<int>> getBytes(
     String endpoint, {
     Map<String, dynamic>? queryParams,
+    bool isRetry = false,
   }) async {
-    final uri = _buildUri(endpoint, queryParams);
-    final response = await _client
-        .get(uri, headers: _buildHeaders())
-        .timeout(const Duration(seconds: 20));
-    if (response.statusCode == 200) {
-      return response.bodyBytes;
+    try {
+      final uri = _buildUri(endpoint, queryParams);
+      final headers = <String, String>{
+        'Accept': '*/*',
+      };
+      if (_authToken != null && _authToken!.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $_authToken';
+      }
+
+      final response = await _client
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 30));
+
+      if (response.statusCode == 200) {
+        return response.bodyBytes;
+      }
+
+      if (response.statusCode == 401 && !isRetry && onRefreshToken != null) {
+        try {
+          final freshToken = await onRefreshToken!();
+          if (freshToken != null && freshToken.isNotEmpty) {
+            setAuthToken(freshToken);
+            return await getBytes(endpoint, queryParams: queryParams, isRetry: true);
+          }
+        } catch (refreshErr) {
+          debugPrint('[ApiClient] getBytes token refresh failed: $refreshErr');
+        }
+      }
+
+      throw ApiException(
+        message: response.statusCode == 404
+            ? 'Attachment not found on server.'
+            : response.statusCode == 403
+                ? 'You do not have permission to access this file.'
+                : response.statusCode == 401
+                    ? 'Session expired. Please sign in again.'
+                    : 'Unable to download the file. Please try again.',
+        code: response.statusCode == 404
+            ? 'NOT_FOUND'
+            : response.statusCode == 403
+                ? 'FORBIDDEN'
+                : response.statusCode == 401
+                    ? 'UNAUTHORIZED'
+                    : 'DOWNLOAD_ERROR',
+        statusCode: response.statusCode,
+      );
+    } on TimeoutException {
+      if (await _handleConnectionFailure(isRetry)) {
+        return getBytes(endpoint, queryParams: queryParams, isRetry: true);
+      }
+      throw ApiException(
+        message: 'File request timed out. Please try again.',
+        code: 'TIMEOUT',
+        statusCode: 408,
+      );
+    } on SocketException {
+      if (await _handleConnectionFailure(isRetry)) {
+        return getBytes(endpoint, queryParams: queryParams, isRetry: true);
+      }
+      throw ApiException(
+        message: 'Unable to connect to the server. Please check your internet connection.',
+        code: 'SERVER_UNAVAILABLE',
+        statusCode: 503,
+      );
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(
+        message: 'Unable to download the file. Please try again.',
+        code: 'DOWNLOAD_ERROR',
+      );
     }
-    throw ApiException(
-      message: 'Download failed (HTTP ${response.statusCode}).',
-      code: 'DOWNLOAD_ERROR',
-      statusCode: response.statusCode,
-    );
   }
 
   /// Sends a POST request and returns raw binary response bytes (e.g. generated .xlsx).
@@ -174,7 +235,7 @@ class ApiClient {
       return response.bodyBytes;
     }
     throw ApiException(
-      message: 'Binary POST failed (HTTP ${response.statusCode}).',
+      message: 'Unable to export the file. Please try again.',
       code: 'DOWNLOAD_ERROR',
       statusCode: response.statusCode,
     );
@@ -214,7 +275,7 @@ class ApiClient {
         return post(endpoint, body: body, headers: headers, isRetry: true);
       }
       throw ApiException(
-        message: 'Unable to connect to the server. Please verify the backend is running.',
+        message: 'Unable to connect to the server. Please check your internet connection and try again.',
         code: 'SERVER_UNAVAILABLE',
         statusCode: 503,
       );
@@ -229,7 +290,7 @@ class ApiClient {
           return post(endpoint, body: body, headers: headers, isRetry: true);
         }
         throw ApiException(
-          message: 'Unable to connect to the server. Please verify the backend is running.',
+          message: 'Unable to connect to the server. Please check your internet connection and try again.',
           code: 'SERVER_UNAVAILABLE',
           statusCode: 503,
         );
@@ -275,7 +336,7 @@ class ApiClient {
         return put(endpoint, body: body, headers: headers, isRetry: true);
       }
       throw ApiException(
-        message: 'Unable to connect to the server. Please verify the backend is running.',
+        message: 'Unable to connect to the server. Please check your internet connection and try again.',
         code: 'SERVER_UNAVAILABLE',
         statusCode: 503,
       );
@@ -290,7 +351,7 @@ class ApiClient {
           return put(endpoint, body: body, headers: headers, isRetry: true);
         }
         throw ApiException(
-          message: 'Unable to connect to the server. Please verify the backend is running.',
+          message: 'Unable to connect to the server. Please check your internet connection and try again.',
           code: 'SERVER_UNAVAILABLE',
           statusCode: 503,
         );
@@ -336,7 +397,7 @@ class ApiClient {
         return patch(endpoint, body: body, headers: headers, isRetry: true);
       }
       throw ApiException(
-        message: 'Unable to connect to the server. Please verify the backend is running.',
+        message: 'Unable to connect to the server. Please check your internet connection and try again.',
         code: 'SERVER_UNAVAILABLE',
         statusCode: 503,
       );
@@ -351,7 +412,7 @@ class ApiClient {
           return patch(endpoint, body: body, headers: headers, isRetry: true);
         }
         throw ApiException(
-          message: 'Unable to connect to the server. Please verify the backend is running.',
+          message: 'Unable to connect to the server. Please check your internet connection and try again.',
           code: 'SERVER_UNAVAILABLE',
           statusCode: 503,
         );
@@ -392,7 +453,7 @@ class ApiClient {
         return delete(endpoint, headers: headers, isRetry: true);
       }
       throw ApiException(
-        message: 'Unable to connect to the server. Please verify the backend is running.',
+        message: 'Unable to connect to the server. Please check your internet connection and try again.',
         code: 'SERVER_UNAVAILABLE',
         statusCode: 503,
       );
@@ -407,7 +468,7 @@ class ApiClient {
           return delete(endpoint, headers: headers, isRetry: true);
         }
         throw ApiException(
-          message: 'Unable to connect to the server. Please verify the backend is running.',
+          message: 'Unable to connect to the server. Please check your internet connection and try again.',
           code: 'SERVER_UNAVAILABLE',
           statusCode: 503,
         );
@@ -446,7 +507,7 @@ class ApiClient {
     } catch (e) {
       if (e is ApiException) rethrow;
       throw ApiException(
-        message: 'Upload error: ${e.toString()}',
+        message: 'Unable to upload the file. Please try again.',
         code: 'UPLOAD_ERROR',
       );
     }
@@ -535,7 +596,7 @@ class ApiClient {
       return _extractData(response);
     }
 
-    String errorMessage = 'Request failed with status $statusCode';
+    String errorMessage = 'Unable to complete your request. Please try again.';
     String? errorCode;
     dynamic errorDetails;
 

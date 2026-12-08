@@ -5,20 +5,27 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.MediaScannerConnection
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val SOUND_CHANNEL_NAME = "com.uniconsult/sound"
+        private const val FILES_CHANNEL_NAME = "com.uniconsult/files"
         private const val NOTIF_CHANNEL_ID = "uniconsult_alerts_v2"
         private const val LEGACY_CHANNEL_ID = "high_importance_channel"
         private const val REQ_POST_NOTIFICATIONS = 1001
@@ -141,8 +148,90 @@ class MainActivity : FlutterActivity() {
         manager.notify(notifId, notification)
     }
 
+    private fun saveFileToPublicDownloads(bytes: ByteArray, fileName: String, mimeType: String): String {
+        val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "attachment" }
+        val safeMime = mimeType.ifBlank { "application/octet-stream" }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = applicationContext.contentResolver
+            val contentValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                put(MediaStore.MediaColumns.MIME_TYPE, safeMime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                ?: throw Exception("Failed to create MediaStore download entry")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: throw Exception("Failed to open MediaStore output stream")
+
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, doneValues, null, null)
+                return "Downloads/$safeName"
+            } catch (e: Exception) {
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (_: Exception) {
+                }
+                throw e
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!downloadsDir.exists()) {
+                downloadsDir.mkdirs()
+            }
+            var target = File(downloadsDir, safeName)
+            var counter = 1
+            val dotIdx = safeName.lastIndexOf('.')
+            val baseName = if (dotIdx > 0) safeName.substring(0, dotIdx) else safeName
+            val ext = if (dotIdx > 0) safeName.substring(dotIdx) else ""
+            while (target.exists()) {
+                target = File(downloadsDir, "${baseName}_$counter$ext")
+                counter++
+            }
+            FileOutputStream(target).use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+            MediaScannerConnection.scanFile(
+                applicationContext,
+                arrayOf(target.absolutePath),
+                arrayOf(safeMime),
+                null
+            )
+            return target.absolutePath
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FILES_CHANNEL_NAME)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "saveFileToDownloads" -> {
+                        try {
+                            val bytes = call.argument<ByteArray>("bytes")
+                            val fileName = call.argument<String>("fileName") ?: "attachment"
+                            val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                            if (bytes == null || bytes.isEmpty()) {
+                                result.error("INVALID_ARGS", "Empty file bytes", null)
+                                return@setMethodCallHandler
+                            }
+                            val savedPath = saveFileToPublicDownloads(bytes, fileName, mimeType)
+                            result.success(savedPath)
+                        } catch (e: Exception) {
+                            result.error("SAVE_ERROR", e.message, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SOUND_CHANNEL_NAME)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
