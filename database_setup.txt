@@ -1911,7 +1911,7 @@ CREATE TABLE `student_profiles` (
 -- Data for `student_profiles` (26 rows)
 INSERT INTO `student_profiles` (`id`, `user_id`, `student_id_number`, `faculty`, `program`, `year_of_study`, `academic_interests`, `created_at`, `updated_at`) VALUES
 (1, 3, '2301452', 'FOCS', 'RCS', 3, 'Software Architecture, Distributed Systems', '2026-11-14 00:51:19', '2026-11-18 04:12:55'),
-(8, 14, '2509865', 'FOCS', 'RSW', 3, NULL, '2026-11-02 17:45:18', '2026-11-20 05:11:42'),
+(8, 14, '2509865', 'FOCS', 'RSW', 3, 'Software Architecture, Mobile App Development, High-Concurrency Backend, Cloud Native Computing', '2026-11-02 17:45:18', '2026-11-20 05:11:42'),
 (40, 61, '2504444', 'FAFB', 'RSW', 2, NULL, '2026-11-07 05:31:16', '2026-11-18 04:12:55'),
 (41, 69, '2401823', 'FOCS', 'RDS', 3, 'Artificial Intelligence, Deep Learning, Computer Vision, Transformer Architectures', '2026-09-12 10:20:00', '2026-11-18 04:12:55'),
 (42, 70, '2402156', 'FOCS', 'RSW', 3, 'Software Architecture, Microservices, Domain-Driven Design, Distributed Systems', '2026-09-14 11:35:00', '2026-11-18 04:12:55'),
